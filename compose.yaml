@@ -1,0 +1,16 @@
+services:
+  airtube:
+    build: .
+    restart: unless-stopped
+    init: true
+    ports:
+      - "127.0.0.1:18120:8080"
+    volumes:
+      - cache:/home/node/downloads
+    environment:
+      AIRTUBE_PASSWORD: ${AIRTUBE_PASSWORD:?Set AIRTUBE_PASSWORD in .env}
+      CACHE_DIR: /home/node/downloads
+    mem_limit: 2g
+    pids_limit: 128
+volumes:
+  cache:

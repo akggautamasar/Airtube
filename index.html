@@ -1,0 +1,453 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Airtube · YouTube downloads</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      background: #f6f7fb;
+      color: #182137;
+      font:
+        16px/1.55 system-ui,
+        sans-serif;
+    }
+    header,
+    main,
+    footer {
+      width: min(94%, 840px);
+      margin: auto;
+    }
+    header,
+    footer,
+    .row,
+    form {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    header {
+      padding: 25px 0;
+    }
+    .logo {
+      font-size: 23px;
+      font-weight: 800;
+      letter-spacing: -1px;
+      display: flex;
+      align-items: center;
+      gap: 9px;
+    }
+    svg {
+      width: 38px;
+    }
+    .tag {
+      font-size: 12px;
+      color: #4a5980;
+      background: #e9edf7;
+      border-radius: 30px;
+      padding: 6px 13px;
+    }
+    main {
+      padding: 7vh 0 30px;
+    }
+    h1 {
+      font-size: clamp(37px, 6vw, 62px);
+      line-height: 1.1;
+      letter-spacing: -0.055em;
+      margin: 14px 0;
+    }
+    em {
+      font-style: normal;
+      color: #5342dc;
+    }
+    p,
+    small,
+    footer {
+      color: #566280;
+    }
+    p {
+      margin: 12px 0 28px;
+    }
+    section {
+      background: white;
+      border: 1px solid #e0e4ef;
+      padding: 24px;
+      border-radius: 22px;
+      box-shadow: 0 12px 36px #2d3a680a;
+      margin: 16px 0;
+    }
+    input,
+    button,
+    select,
+    a {
+      font: inherit;
+      padding: 14px;
+      border-radius: 12px;
+      border: 1px solid #d7dceb;
+      min-width: 0;
+      color: inherit;
+      background: white;
+    }
+    input {
+      flex: 1;
+    }
+    button,
+    a {
+      font-weight: 650;
+      cursor: pointer;
+      text-decoration: none;
+    }
+    button:hover,
+    a:hover {
+      filter: brightness(0.95);
+    }
+    .primary {
+      background: #5342dc;
+      color: white;
+      border-color: transparent;
+      padding-inline: 24px;
+    }
+    button:disabled {
+      opacity: 0.55;
+      cursor: wait;
+    }
+    h2 {
+      font-size: 20px;
+      margin: 0;
+      overflow-wrap: anywhere;
+    }
+    nav {
+      margin: 20px 0;
+      display: flex;
+      gap: 6px;
+      background: #f2f4fa;
+      padding: 5px;
+      border-radius: 14px;
+    }
+    nav button {
+      flex: 1;
+      border: 0;
+      background: transparent;
+      font-size: 14px;
+      padding: 10px 4px;
+    }
+    nav .active {
+      background: white;
+      color: #5342dc;
+      box-shadow: 0 2px 5px #23345512;
+    }
+    label {
+      display: block;
+      font-size: 14px;
+      font-weight: 600;
+      margin-bottom: 18px;
+    }
+    select {
+      display: block;
+      width: 100%;
+      margin-top: 6px;
+      font-weight: 400;
+      font-size: 16px;
+    }
+    progress {
+      width: 100%;
+      accent-color: #5342dc;
+      margin: 18px 0;
+    }
+    #error {
+      color: #a12e27;
+      overflow-wrap: anywhere;
+    }
+    footer {
+      border-top: 1px solid #dde1ee;
+      padding: 18px 0;
+      font-size: 13px;
+    }
+    small {
+      display: block;
+    }
+    [hidden] {
+      display: none !important;
+    }
+    @media (max-width: 600px) {
+      main {
+        padding-top: 3vh;
+      }
+      header,
+      main,
+      footer {
+        width: 91%;
+      }
+      section {
+        padding: 16px;
+      }
+      form,
+      .row {
+        flex-direction: column;
+        align-items: stretch;
+      }
+      a {
+        text-align: center;
+      }
+      footer {
+        align-items: start;
+      }
+      nav button {
+        font-size: 12px;
+      }
+    }
+  </style>
+  <header>
+    <div class="logo">
+      <svg viewBox="0 0 40 40" fill="none">
+        <rect width="40" height="40" rx="13" fill="#5342dc" />
+        <path d="M15 10L30 19L15 28Z" fill="white" />
+        <path
+          d="M11 31H29"
+          stroke="white"
+          stroke-width="2.5"
+          stroke-linecap="round"
+        /></svg
+      >Airtube
+    </div>
+    <span class="tag">Private workspace</span>
+  </header>
+  <main>
+    <h1>Save YouTube videos<br />in <em>original quality.</em></h1>
+    <p>
+      Choose video with sound, a separate audio track, or silent video. Up to 8K
+      when available.
+    </p>
+    <section>
+      <form id="form">
+        <input
+          type="url"
+          required
+          id="url"
+          aria-label="YouTube link"
+          placeholder="Paste a YouTube link"
+          maxlength="2048"
+        /><button class="primary" id="find">Show formats →</button>
+      </form>
+    </section>
+    <div role="alert" id="error"></div>
+    <section hidden id="choices">
+      <h2 id="title"></h2>
+      <small id="channel"></small>
+      <nav>
+        <button>Video + sound</button><button>Audio only</button
+        ><button>Video only</button>
+      </nav>
+      <label
+        ><span id="kind"></span
+        ><select id="track"></select
+      ></label>
+      <label id="pair">Audio track<select id="audio"></select></label>
+      <div class="row">
+        <small id="summary"></small
+        ><button class="primary" id="start">Prepare file</button>
+      </div>
+    </section>
+    <section hidden id="job">
+      <h2 id="name"></h2>
+      <progress max="100" id="bar"></progress>
+      <div class="row">
+        <span aria-live="polite" id="state"></span
+        ><button id="cancel">Cancel</button
+        ><a hidden id="save" class="primary" download>Download ↓</a>
+      </div>
+    </section>
+  </main>
+  <footer>
+    <span>Only download content you own or have permission to save.</span
+    ><strong>By Air</strong>
+  </footer>
+  <script>
+    const $ = (id) => document.getElementById(id),
+      tabs = [...document.querySelectorAll("nav button")];
+    let data,
+      mode = 0,
+      busy = false,
+      jobId;
+    const size = (n) =>
+      !n
+        ? ""
+        : n >= 1073741824
+          ? (n / 1073741824).toFixed(2) + " GB"
+          : (n / 1048576).toFixed(1) + " MB";
+    async function api(path, method = "GET", body) {
+      const r = await fetch(path, {
+        method,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      const d = await r.json();
+      if (!r.ok)
+        throw Error(
+          typeof d.detail === "string"
+            ? d.detail
+            : "Unable to process this request.",
+        );
+      return d;
+    }
+    function lock(value) {
+      busy = value;
+      $("find").disabled = value;
+      $("start").disabled = value;
+    }
+    function fill(id, list) {
+      $(id).replaceChildren(
+        ...list.map(
+          (f) =>
+            new Option(
+              [
+                f.video
+                  ? [f.width + "×" + f.height, f.fps && f.fps + " fps", f.range]
+                      .filter(Boolean)
+                      .join(" ")
+                  : f.bitrate && Math.round(f.bitrate) + " kbps",
+                f.language,
+                f.ext.toUpperCase(),
+                f.codec?.split(".")[0],
+                f.video && f.audio && "with sound",
+                f.size && "~" + size(f.size),
+                "#" + f.id,
+              ]
+                .filter(Boolean)
+                .join(" · "),
+              f.id,
+            ),
+        ),
+      );
+    }
+    function selectMode(i) {
+      mode = i;
+      tabs.forEach((b, j) => b.classList.toggle("active", i === j));
+      const audio = data.formats.filter((f) => !f.video);
+      fill("audio", audio);
+      fill(
+        "track",
+        data.formats.filter((f) =>
+          i === 1
+            ? !f.video
+            : i === 2
+              ? f.video && !f.audio
+              : f.video && (f.audio || audio.length),
+        ),
+      );
+      $("kind").textContent = i === 1 ? "Audio track" : "Video quality";
+      update();
+    }
+    function update() {
+      const find = (id) => data.formats.find((f) => f.id === $(id).value);
+      const v = find("track"),
+        a = mode === 0 && v && !v.audio ? find("audio") : null;
+      $("pair").hidden = !a;
+      $("start").disabled = busy || !v;
+      $("summary").textContent = !v
+        ? "No tracks available for this option."
+        : (a
+            ? "MKV · original video and audio"
+            : v.ext.toUpperCase() + " · original stream") +
+          (v.size && (!a || a.size)
+            ? " · ~" + size(v.size + (a?.size || 0))
+            : "");
+    }
+    tabs.forEach((b, i) => (b.onclick = () => selectMode(i)));
+    $("track").onchange = $("audio").onchange = update;
+    $("url").oninput = () => ($("choices").hidden = true);
+    $("form").onsubmit = async (e) => {
+      e.preventDefault();
+      $("error").textContent = "";
+      $("choices").hidden = true;
+      lock(true);
+      $("url").readOnly = true;
+      $("find").textContent = "Checking…";
+      try {
+        data = await api("/inspect", "POST", { url: $("url").value });
+        $("title").textContent = data.title;
+        $("channel").textContent = data.channel || "";
+        $("choices").hidden = false;
+        selectMode(0);
+      } catch (e) {
+        $("error").textContent = e.message;
+      } finally {
+        lock(false);
+        $("url").readOnly = false;
+        $("find").textContent = "Show formats →";
+        if (data) update();
+      }
+    };
+    $("start").onclick = async () => {
+      lock(true);
+      $("error").textContent = "";
+      try {
+        const j = await api("/jobs", "POST", {
+          scan: data.scan,
+          primary: $("track").value,
+          audio: $("pair").hidden ? "" : $("audio").value,
+        });
+        localStorage.setItem("job", j.id);
+        watch(j.id);
+      } catch (e) {
+        lock(false);
+        $("error").textContent = e.message;
+      }
+    };
+    async function watch(id) {
+      jobId = id;
+      lock(true);
+      $("job").hidden = false;
+      $("save").hidden = true;
+      $("cancel").hidden = false;
+      $("cancel").disabled = false;
+      $("job").scrollIntoView({ behavior: "smooth", block: "nearest" });
+      try {
+        const j = await api("/jobs/" + id);
+        $("name").textContent = j.title;
+        if (j.percent == null) $("bar").removeAttribute("value");
+        else $("bar").value = j.percent;
+        const ready = j.state === "Ready";
+        $("state").textContent = ready
+          ? size(j.size) + " · Available for one hour after completion"
+          : j.error ||
+            j.state +
+              (j.state === "Downloading"
+                ? " · Track " +
+                  j.track +
+                  " · " +
+                  (j.percent != null ? j.percent + "%" : size(j.transferred))
+                : "");
+        if (!ready && j.state !== "Failed") {
+          setTimeout(() => watch(id), 1500);
+          return;
+        }
+        $("save").hidden = !ready;
+        $("save").href = "/jobs/" + id + "/file";
+        if (!ready) {
+          localStorage.removeItem("job");
+          $("bar").value = 0;
+        }
+      } catch (e) {
+        $("state").textContent = e.message + " Reload to retry.";
+      }
+      $("cancel").hidden = true;
+      lock(false);
+      if (data) update();
+    }
+    $("cancel").onclick = async () => {
+      try {
+        await api("/jobs/" + jobId, "DELETE");
+        $("state").textContent = "Cancelling…";
+      } catch (e) {
+        $("error").textContent = e.message;
+      }
+    };
+    const last = localStorage.getItem("job");
+    if (/^[a-f0-9]{32}$/.test(last)) watch(last);
+  </script>
+</html>
