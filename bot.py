@@ -16,6 +16,8 @@ import httpx
 
 import bot_choices as bc
 import telegram_media as tm
+from music import Preferences
+from music_bot import MusicBot, Navigation, button
 from telegram_media import UPLOAD_LIMIT
 
 HELP = """Send one public link to save a video, Reel, audio track or direct image.
@@ -24,7 +26,11 @@ HELP = """Send one public link to save a video, Reel, audio track or direct imag
  /best link — highest available quality, including 4K or 8K
  /audio link — save just the audio
  /photo link — direct photo or public page preview
- /search words — search YouTube, then send the result number
+ /settings — choose audio mode, thumbnails and sources
+ /playlists — open a playlist
+ /newlist NAME — create a playlist
+ /liked — songs you saved here and on the web
+ /search words — or just type a title and tap a result
  /status — check progress
  /cancel — stop the current job
  /recent — open a prepared file on the website
@@ -55,8 +61,14 @@ def private_sender(message):
 
 
 MENU = [
+    ("start", "Open the main menu"),
+    ("settings", "Audio mode, thumbnails and sources"),
+    ("liked", "Your liked songs"),
+    ("playlists", "Open your playlists"),
+    ("newlist", "Create a playlist"),
+    ("sources", "Choose a search source"),
     ("help", "How to download media"),
-    ("search", "Find a YouTube video"),
+    ("search", "Find music and videos"),
     ("audio", "Save just the audio"),
     ("photo", "Save a photo or a page preview"),
     ("video", "Get a playable video"),
@@ -82,6 +94,7 @@ def source_label(url):
         ("x.com", "X"),
         ("twitter.com", "X"),
         ("soundcloud.com", "SoundCloud"),
+        ("jiosaavn-ap-it.vercel.app", "JioSaavn"),
     ):
         if host == domain or host.endswith("." + domain):
             return "#" + name
@@ -134,7 +147,18 @@ def upload_label(upload):
 class Card:
     """One status message per request. Edits are optional, delivery is independent."""
 
-    def __init__(self, bot, url):
+    def __init__(self, bot, url, origin=None):
+        self.alternatives = []
+        self.origin = origin
+        self.track = None
+        self.next_track = None
+        self.is_audio = False
+        if origin and origin[0] in bot.pages:
+            key, index = origin
+            tracks = bot.pages[key][1]
+            self.track = tracks[index]
+            if index + 1 < len(tracks):
+                self.next_track = f"next:{key}:{index + 1}"
         self.bot = bot
         self.url = url
         self.token = secrets.token_hex(8)
@@ -175,7 +199,19 @@ class Card:
             )
         if self.can_smaller:
             buttons.append({"text": "720p", "callback_data": "720:" + self.token})
-        return {"inline_keyboard": [buttons]}
+        rows = [buttons]
+        if self.is_audio:
+            if any(row["video"] for row in self.scan["formats"]):
+                buttons.append(button("Download video", "video:" + self.token))
+            else:
+                buttons.append(button("Find video", "find:" + self.token))
+            if self.track:
+                controls = [button("♡ Like", "like:" + self.token)]
+                if self.next_track:
+                    controls.append(button("Next track ›", self.next_track))
+                controls.append(button("+ Playlist", "save:" + self.token))
+                rows.append(controls)
+        return {"inline_keyboard": rows}
 
     def begin(self):
         reply = self.bot.optional(
@@ -218,6 +254,7 @@ class Card:
         rows = scan["formats"]
         selected = next(row for row in rows if row["id"] == choice["primary"])
         video = selected["video"] and not choice.get("extract_audio")
+        self.is_audio = not video and selected["audio"]
         self.can_audio = video and any(row["audio"] for row in rows)
         self.can_smaller = (
             video
@@ -232,6 +269,8 @@ class Card:
         cover = (
             tm.preview(scan.get("thumbnail"))
             if self.id
+            and self.bot.settings.thumbnails
+            and not (self.origin and self.is_audio)
             and not self.offered
             and not self.photo
             and not selected.get("photo")
@@ -273,7 +312,7 @@ class Card:
             "parse_mode": "HTML",
             "reply_markup": self.buttons(path)
             if path or not end
-            else {"inline_keyboard": []},
+            else {"inline_keyboard": self.alternatives},
         }
         content = (
             caption(self.scan, self.url, status) if self.scan else html.escape(status)
@@ -282,7 +321,12 @@ class Card:
             body["caption"] = content
             return self.bot.optional("editMessageCaption", json=body)
         else:
-            body.update(text=content, link_preview_options={"is_disabled": not preview})
+            body.update(
+                text=content,
+                link_preview_options={
+                    "is_disabled": not (preview and self.bot.settings.thumbnails)
+                },
+            )
             return self.bot.optional("editMessageText", json=body)
 
     def progress(self, job):
@@ -303,6 +347,19 @@ class Card:
         if text != self.last_sent:
             self.update(text)
 
+    def failed(self, message):
+        if self.track:
+            key, index = self.origin
+            sources = ("YouTube", "SoundCloud", "YouTube Music")
+            self.alternatives = [
+                [
+                    button("Try " + source, f"alt:{key}:{index}:{i}")
+                    for i, source in enumerate(sources)
+                    if source != self.track.get("source")
+                ][:2]
+            ]
+        self.finish(message)
+
     def finish(self, message, path=None):
         if not self.update(message, force=True, end=True, path=path):
             self.bot.say(message + ("\n" + self.bot.public_url + path if path else ""))
@@ -315,7 +372,7 @@ class Card:
                 self.finish("✓ Sent to Telegram")
 
 
-class Bot:
+class Bot(MusicBot):
     def __init__(self, telegram, api, owner, public_url):
         self.telegram, self.api = telegram, api
         self.owner, self.public_url = owner, public_url.rstrip("/")
@@ -324,6 +381,7 @@ class Bot:
         self.menus = {}
         self.uploads = {}
         self.card = None
+        self.init_music()
         self.results = []
         self.result_time = 0
         self.cancelled = False
@@ -391,7 +449,7 @@ class Bot:
             data.update(title=card.scan["title"][:128])
             if card.scan.get("channel"):
                 data["performer"] = card.scan["channel"][:100]
-        thumb = tm.thumbnail(upload)
+        thumb = tm.thumbnail(upload) if self.settings.thumbnails else None
         if self.cancelled:
             raise tm.Cancelled
         card.sending = True
@@ -506,8 +564,8 @@ class Bot:
         result["_cached_at"] = time.monotonic()
         return result
 
-    def offer(self, url):
-        card = self.card = Card(self, url)
+    def offer(self, url, origin=None):
+        card = self.card = Card(self, url, origin)
         try:
             card.begin()
             scan = self.scan_cached(url)
@@ -518,7 +576,7 @@ class Bot:
         except tm.Cancelled:
             card.finish("Cancelled.")
         except UserError as exc:
-            card.finish(str(exc))
+            card.failed(str(exc))
         except Exception:
             card.finish("Could not open this link. Try again in a minute.")
         finally:
@@ -554,8 +612,8 @@ class Bot:
         card.clear()
         return True
 
-    def transfer(self, url, command, selected=None):
-        card = self.card = selected[0] if selected else Card(self, url)
+    def transfer(self, url, command, selected=None, origin=None):
+        card = self.card = selected[0] if selected else Card(self, url, origin)
         card.sending = False
         try:
             if not selected:
@@ -566,7 +624,14 @@ class Bot:
             choice = selected[1] if selected else choose(scan, command)
             card.attach(scan, choice)
             self.remember(card)
-            card.cache_key = bc.cache_key(url, scan, choice, command)
+            card.cache_key = (
+                *bc.cache_key(url, scan, choice, command),
+                self.settings.thumbnails,
+            )
+            if card.can_audio or card.can_smaller or card.is_audio:
+                self.actions[card.token] = (url, time.monotonic(), card)
+                if len(self.actions) > 24:
+                    self.actions.pop(next(iter(self.actions)))
             if self.replay(card, card.cache_key):
                 return
             self.job = "/jobs/" + self.request("/jobs", "POST", json=choice)["id"]
@@ -576,10 +641,6 @@ class Bot:
                     raise tm.Cancelled
                 job = self.request(self.job)
                 if job["state"] == "Ready":
-                    if card.can_audio or card.can_smaller:
-                        self.actions[card.token] = (url, time.monotonic())
-                        while len(self.actions) > 12:
-                            self.actions.pop(next(iter(self.actions)))
                     return self.deliver(self.job + "/file", job, card, command)
                 if job["state"] == "Failed":
                     raise UserError(job["error"])
@@ -588,7 +649,7 @@ class Bot:
         except tm.Cancelled:
             card.finish("Cancelled.")
         except UserError as exc:
-            card.finish(str(exc))
+            card.failed(str(exc))
         except Exception:
             card.finish("Transfer interrupted. Check /recent or retry in a minute.")
         finally:
@@ -614,6 +675,26 @@ class Bot:
             else:
                 self.cancelled = True
                 reply = "Stopping…"
+        elif action == "music":
+            if running:
+                reply = "Please wait for the current request."
+            else:
+                mid = (
+                    message.get("message_id")
+                    if not message.get("photo")
+                    and not message.get("audio")
+                    and not message.get("video")
+                    else None
+                )
+                rows = message.get("reply_markup", {}).get("inline_keyboard", [])
+                if any(
+                    b.get("callback_data", "").startswith("music:play:")
+                    for row in rows
+                    for b in row
+                ):
+                    mid = None
+                task = Navigation(token, mid)
+                reply = ""
         elif action in ("pick", "dismiss"):
             token, _, index = token.partition(":")
             pending = self.menus.get(token)
@@ -633,7 +714,7 @@ class Bot:
                     task = (pending, int(index))
                     reply = "Preparing your selection…"
         elif action in ("audio", "720") and token in self.actions:
-            url, created = self.actions[token]
+            url, created, _ = self.actions[token]
             if running:
                 reply = "Please wait for the current download."
             elif time.monotonic() - created < 3600:
@@ -649,7 +730,20 @@ class Bot:
         parts = text.split(maxsplit=1)
         command = parts[0].lower().split("@")[0]
         arg = parts[1] if len(parts) > 1 else ""
-        if command in ("/help", "/start"):
+        if command in ("/start", "/settings", "/sources", "/liked", "/playlists"):
+            return self.navigate(
+                Navigation("home" if command == "/start" else command[1:], None)
+            )
+        if command == "/newlist":
+            if not arg.strip() or len(arg) > 48:
+                return self.say("Use /newlist followed by a name up to 48 characters.")
+            self.request(
+                "/music/library", "POST", json={"action": "create", "name": arg.strip()}
+            )
+            return self.say(
+                "Created " + arg.strip() + ". Tap + Playlist under a song to add it."
+            )
+        if command == "/help":
             return self.say(HELP)
         if command == "/recent":
             files = self.request("/recent")
@@ -661,21 +755,7 @@ class Bot:
                 or "No files ready yet."
             )
         if command == "/search":
-            if not arg:
-                raise UserError("Use /search followed by a video title.")
-            self.results = self.request(
-                "/search", params={"site": "YouTube", "q": arg}
-            )[:8]
-            self.result_time = time.monotonic()
-            if not self.results:
-                return self.say("No results. Try another title.")
-            return self.say(
-                "\n".join(
-                    f"{i}. {f['title'][:110]} · {f['creator'][:45]}"
-                    for i, f in enumerate(self.results, 1)
-                )
-                + "\n\nSend a number to download, or /audio and a number."
-            )
+            return self.search_tracks(arg)
         if command.startswith("/") and command not in (
             "/audio",
             "/photo",
@@ -686,16 +766,28 @@ class Bot:
         ):
             return self.say(HELP)
         raw = arg if command.startswith("/") else text
-        if re.fullmatch("[1-8]", raw):
+        if re.fullmatch("[1-8]", raw) and self.results:
             if (
                 int(raw) > len(self.results)
                 or time.monotonic() - self.result_time > 900
             ):
                 raise UserError("Run /search again for a new list.")
+            if self.current_page and not command.startswith("/"):
+                key, offset = self.current_page
+                return self.select_track(key, offset + int(raw) - 1)
+            if self.current_page and command == "/audio":
+                key, offset = self.current_page
+                return self.select_track(key, offset + int(raw) - 1, "audio")
             url = self.results[int(raw) - 1]["url"]
         else:
             match = re.search(r"https?://[^\s<>\"']+", raw, re.IGNORECASE)
             if not match:
+                if not command.startswith("/"):
+                    return self.search_tracks(raw)
+                if command in ("/audio", "/video"):
+                    return self.search_tracks(
+                        raw, mode="audio" if command == "/audio" else "choose"
+                    )
                 return self.say(HELP)
             url = match[0].rstrip(".,!)]")
         return (
@@ -704,7 +796,9 @@ class Bot:
 
     def process(self, text):
         try:
-            if isinstance(text, tuple):
+            if isinstance(text, Navigation):
+                self.navigate(text)
+            elif isinstance(text, tuple):
                 card, index = text
                 option = card.options[index]
                 self.transfer(card.url, option.command, (card, option.choice))
@@ -730,6 +824,7 @@ class Bot:
                         self.request("/telegram", "POST", json={"name": name})
                         last_seen = time.monotonic()
                     if not menu_ready:
+                        self.settings = Preferences(**self.request("/music/settings"))
                         self.optional(
                             "setMyCommands",
                             json={

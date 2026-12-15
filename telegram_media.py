@@ -166,10 +166,12 @@ def prepare(source, ext, cancelled, progress, *, allow_conversion=True):
             raise Unsuitable
         progress("🎵 Preparing audio")
         output = source.with_name("listen.m4a")
+        # Preserve native AAC, and budget for container overhead when transcoding.
+        kbps = min(256, max(96, int(UPLOAD_LIMIT * 0.94 * 8 / max(1, seconds) / 1000)))
         codec = (
             ["-c:a", "copy"]
             if audio["codec_name"] == "aac" and size < UPLOAD_LIMIT
-            else ["-c:a", "aac", "-ac", "2", "-b:a", "128k"]
+            else ["-c:a", "aac", "-ac", "2", "-b:a", f"{kbps}k"]
         )
         render(source, output, ["-map", f"0:{audio['index']}", *codec], cancelled)
         _, sound, length = inspect(output)

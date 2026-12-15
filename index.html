@@ -316,6 +316,10 @@ dialog::backdrop{background:#15163069;backdrop-filter:blur(3px)}
   .tools a{font-size:13px}
 }
 @media(max-width:365px){.hero{display:none}#modes button{font-size:13px}.marks{gap:4px}.marks svg{width:17px}.intro p{max-width:none}}
+  #music{color:white;background:#5943dc;border-color:#5943dc;font-weight:650;text-decoration:none}
+  #music svg{color:inherit}
+  @media(max-width:480px){#telegram{font-size:0;gap:0}.tools a,.tools button{padding:10px}.tools{gap:5px}}
+  @media(max-width:350px){.logo{font-size:18px;gap:5px}.logo svg{width:29px}.tools a,.tools button{padding:8px}}
   </style>
   <meta name="theme-color" content="#f6f6fc" />
   <header>
@@ -327,7 +331,8 @@ dialog::backdrop{background:#15163069;backdrop-filter:blur(3px)}
       </svg>Airtube
     </div>
     <div class="tools">
-      <a hidden id="telegram" target="_blank" rel="noreferrer"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M21 3.5 18 20c-.2 1-1 1.2-1.8.7l-5.4-4-2.6 2.5c-.3.3-.5.4-1 .4l.5-5.5L17.8 5.9c.5-.4-.1-.5-.5-.2L5 13.4l-5-1.6c-.9-.3-.9-.9.2-1.3l19.6-8c.9-.3 1.4.1 1.2 1Z"/></svg>Telegram</a>
+      <a id="music" href="/music"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M9 4v11a4 4 0 1 0 2 3V9l9-2v6a4 4 0 1 0 2 3V1Z"/></svg>Music</a>
+      <a aria-label="Telegram" hidden id="telegram" target="_blank" rel="noreferrer"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M21 3.5 18 20c-.2 1-1 1.2-1.8.7l-5.4-4-2.6 2.5c-.3.3-.5.4-1 .4l.5-5.5L17.8 5.9c.5-.4-.1-.5-.5-.2L5 13.4l-5-1.6c-.9-.3-.9-.9.2-1.3l19.6-8c.9-.3 1.4.1 1.2 1Z"/></svg>Telegram</a>
       <button id="settings" aria-label="YouTube session" title="YouTube session">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M3 7h3m6 0h9M3 17h9m6 0h3"/><circle cx="9" cy="7" r="3"/><circle cx="15" cy="17" r="3"/></svg>
       </button>

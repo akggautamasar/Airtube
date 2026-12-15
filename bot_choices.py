@@ -43,7 +43,19 @@ def choose(scan, command):
     combined = [f for f in rows if f["video"] and f["audio"]]
     choice = {"scan": scan["scan"]}
     if command == "/audio":
-        chosen = sound or (combined[0] if combined else None)
+        # Keep the default language. Prefer the highest advertised audio
+        # bitrate, falling back to the native M4A preference on ties.
+        tracks = [r for r in rows if r["audio"] and not r["video"]]
+        chosen = (
+            max(
+                (r for r in tracks if r.get("language") == sound.get("language")),
+                key=lambda r: (r.get("bitrate") or 0, r.get("ext") == "m4a"),
+            )
+            if sound
+            else combined[0]
+            if combined
+            else None
+        )
         if not chosen:
             raise ValueError("This file has no available audio track.")
         if chosen["video"]:

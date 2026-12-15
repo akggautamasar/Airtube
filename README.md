@@ -10,6 +10,15 @@ A private, mobile-friendly downloader for videos, Reels, audio and photos, with 
 - **Recent downloads** shows up to 12 prepared files from both Telegram and the website. Use **Save** for a standard download or tap the title to reopen download options, including **Fast download** on supported browsers.
 - Other public HTTPS sites can work if they link directly to supported media or publish an Open Graph audio or video file. The fallback does not run scripts, load embedded players or bypass source restrictions. It checks addresses before each connection and redirect and sends no account cookies. Supported file types include JPEG, PNG, GIF, WebP, AVIF, MP4, WebM, MOV, MKV, MP3, M4A, AAC, FLAC, Ogg and WAV. The source must send an appropriate content type. Direct files are limited to 40 MiB for images or 12 GiB for audio and video, subject to free disk space.
 
+## Airtube Music
+
+Open **Music** on the downloader or visit `/music` with the same private login. Search by song, artist or video title. The featured mix and mood buttons run live searches. Tap a track to play it, or use its menu to queue it, find another version, or add it to a playlist. The player supports seeking, shuffle, repeat, volume, media keys on supported devices and original audio downloads. Some browsers need a second tap on Play.
+
+- **All sources** mixes YouTube, JioSaavn and SoundCloud. Select a single source for those services, YouTube Music, Bilibili or Niconico. Queries go to the selected providers. Artwork loads from their servers. Mixed searches run in parallel, may return partial results, and cache successful lists in memory for three minutes.
+- The [JioSaavn project](https://github.com/akggautamasar/JiosaavnAPIt) supplies metadata through [your existing deployment](https://jiosaavn-ap-it.vercel.app/). The adapter keeps song IDs, resolves the song at playback and tries the returned AAC files from highest to lowest advertised rate. Preview clips are excluded. Metadata and advertised rates do not guarantee playback. A song can return 404 at every quality. Use **Find another version** or the bot’s source buttons to choose another recording.
+- The authenticated API serves `/music/search`, `/music/play`, `/music/library` and `/music/settings`. First playback waits for the shared worker to prepare audio. Ready web tracks reuse their cached job, with HTTP range requests for seeking. Stopping a wait in the browser leaves server preparation running. A failed track during automatic advance can skip ahead twice.
+- Likes and playlists are shared with the paired bot. They persist as metadata in the existing Docker volume alongside bot preferences. The library allows 50 named playlists and 2,000 total entries including likes. Queue and history are local to this browser. The bot thumbnail switch controls Airtube previews and uploaded thumbnails. Telegram may show its own artwork. Only use sources and files you are authorized to access and save.
+
 ## Private Telegram bot
 
 Use a dedicated bot. Only the paired Telegram user can request files in a private chat. Group messages and other senders are ignored. The bot connects out to Telegram using long polling. There is no new public port, webhook or change to Caddy. Messages and uploaded files go through Telegram, so avoid sending sensitive or signed links.
@@ -26,11 +35,11 @@ sudo docker compose --profile telegram up -d --build &&
 sudo docker compose --profile telegram ps
 ```
 
-4. Send `/help` or a public link. The website will show a **Telegram** shortcut when it detects the bot. You can close the SSH session. The website and bot share one worker, the saved YouTube session and the prepared files.
+4. Send `/start` or a public link. The website will show a **Telegram** shortcut when it detects the bot. You can close the SSH session. The website and bot share one worker, the saved YouTube session and the prepared files.
 
 ### Updating an already paired bot
 
-Finish active downloads, then update both services from the VM. This version adds a server cache for format lookups. Saved bot pairing and YouTube cookies persist. Recreating the website clears prepared jobs.
+Finish active downloads, then update both services from the VM. Bot pairing, playlists, preferences and saved YouTube cookies persist. Recreating the website clears prepared jobs.
 
 ```bash
 cd /opt/airtube &&
@@ -41,6 +50,11 @@ sudo docker compose --profile telegram ps
 
 ### Using the bot
 
+Send `/start` and tap **Settings**. Pick **Audio** for one-tap music, or keep the default **Choose quality**. Choose a source and turn thumbnails on or off. Type a title directly and tap a result. **More tracks** opens the next page. Each result list stays available for up to 15 minutes, with the last 12 lists in memory. Audio mode selects the highest reported audio bitrate in the default language when possible. MP3 and AAC can be sent directly. Some sources require conversion for Telegram.
+
+Under a song from search, **Like**, **+ Playlist** and **Next track** save or continue listening. **Download video** opens the original video’s available qualities. Audio-only sources get **Find video** to look up matches on YouTube. You decide which version to use.
+
+
 Paste a link in your private chat. Airtube checks the link and shows buttons for the resolutions actually available, **Audio only**, and **Original file** before starting a download. Each resolution button includes an approximate source size when the site supplies it. The final playback file can have a different size.
 
 - **Fast** prefers an H.264 stream at that resolution so video encoding can usually be skipped. Choosing a smaller available resolution also reduces transfer time.
@@ -48,9 +62,9 @@ Paste a link in your private chat. Airtube checks the link and shows buttons for
 - **Original** and **Large** identify options that may be delivered as a document or a private browser link. Qualities above 1080p retain the selected source without video re-encoding.
 - Tap **Dismiss** to close a selection or **Cancel** during preparation. Quality buttons expire after 15 minutes or a bot restart. Send the link again to refresh them.
 
-The bot updates progress in one message and displays a thumbnail on the delivered video. The caption shows resolution, file size and duration. Commands such as `/audio LINK`, `/720 LINK` and `/best LINK` start their requested download immediately. A search result number opens the quality menu.
+The bot updates progress in one message and includes a video thumbnail when enabled. The caption shows resolution, file size and duration. Commands such as `/audio LINK`, `/720 LINK` and `/best LINK` start their requested download immediately. A search result number follows the current mode.
 
-Tap **Download original** to open the private download in a browser. When available, **Audio only** and **720p** start another download from the same link. These shortcuts remember the last 12 eligible links for up to one hour in bot memory and expire on restart. The bot registers the command menu for the paired chat only.
+Tap **Download original** to open the private download in a browser. When available, **Audio only** and **720p** start another download from the same link. These shortcuts remember the last 24 eligible links for up to one hour in bot memory and expire on restart. The bot registers the command menu for the paired chat only.
 
 | Send to the bot | Result |
 | --- | --- |
@@ -60,14 +74,19 @@ Tap **Download original** to open the private download in a browser. When availa
 | `/best LINK` | Highest available video resolution with sound when available |
 | `/audio LINK` | Playable MP3 or M4A, with conversion when necessary |
 | `/photo LINK` | Direct image or the page's public preview |
-| `/search TITLE` | YouTube results. Reply with a number or `/audio 2` within 15 minutes |
+| A title or `/search TITLE` | Search and tap a result, or reply with a number |
+| `/audio TITLE`, `/video TITLE` | Override selection mode for one search |
+| `/start`, `/settings`, `/sources` | Main menu, audio mode, thumbnails and source preferences |
+| `/liked`, `/playlists`, `/newlist NAME` | Open saved tracks or create a playlist |
 | `/status`, `/cancel`, `/recent` | Check progress, request cancellation during preparation, or list ready files |
 
 The bot uses the [Telegram video player](https://core.telegram.org/bots/api#sendvideo), music player and photo viewer. JPEG and PNG images up to 9.9 MB are sent as photos, which Telegram may compress. Other images are sent as documents. The original stays available through Airtube.
 
 For playback, an already compatible MP4 with its playback index at the beginning is uploaded directly. Other compatible videos are repackaged into a temporary MP4. It copies compatible H.264 video and AAC audio when possible. If needed, it converts short videos to H.264 and AAC and adjusts the resolution and bitrate to fit the 49 MB upload budget. Converting can take time and reduce quality. Video re-encoding is limited to sources up to 200 MB, 12 minutes and 4K pixel count, with a 10-minute processing timeout. Longer compatible files can still be repackaged. The bot container has a 768 MiB memory limit and uses up to two video encoding threads.
 
-To reduce repeated work, the bot reuses format scans for up to 10 minutes. The website reuses extractor metadata for up to 10 minutes, refreshes it on a download error and enables four simultaneous fragment downloads when the source supports them. After an upload, the bot remembers up to 24 Telegram file IDs for six hours in memory. Repeating the same track selection can resend that file without downloading, converting or uploading it again. Bot restarts clear that memory. These changes do not control the source server's speed or Oracle's connection to Telegram.\n\nIf a playback copy cannot be made, the bot falls back to the original document when it fits. Oversized originals requested with `/best` or `/file`, files that cannot fit and failed uploads get an authenticated website download link. Sign in as usual. It contains no password. Open a new file within an hour. Restarting the website clears prepared files.
+To reduce repeated work, the bot reuses format scans for up to 10 minutes. The website reuses extractor metadata for up to 10 minutes, refreshes it on a download error and enables four simultaneous fragment downloads when the source supports them. After an upload, the bot remembers up to 24 Telegram file IDs for six hours in memory. Repeating the same track selection can resend that file without downloading, converting or uploading it again. Bot restarts clear that memory. These changes do not control the source server's speed or Oracle's connection to Telegram.
+
+If a playback copy cannot be made, the bot falls back to the original document when it fits. Oversized originals requested with `/best` or `/file`, files that cannot fit and failed uploads get an authenticated website download link. Sign in as usual. It contains no password. Open a new file within an hour. Restarting the website clears prepared files.
 
 Setup writes the token, numeric owner ID and HTTPS origin to `.telegram.env` with owner-only permissions. Do not share it or publish the output of `docker compose config`. To change the owner or rotate the token, stop the bot with `sudo docker compose --profile telegram stop telegram`, revoke the old token through BotFather if needed, then repeat setup. For routine updates use `git pull --ff-only && sudo docker compose --profile telegram up -d --build` without pairing again. For a website-only installation leave off `--profile telegram`. If using the optional containerized Caddy, also pass `-f compose.yaml -f compose.public.yaml` as in the deployment guide.
 

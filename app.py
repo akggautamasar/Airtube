@@ -25,6 +25,8 @@ from yt_dlp.cookies import YoutubeDLCookieJar
 from yt_dlp.utils import DownloadError, sanitize_filename
 
 import media
+import music
+from bot_choices import choose as choose_track
 
 password = os.environ["AIRTUBE_PASSWORD"].encode()
 if len(password) < 8:
@@ -200,6 +202,55 @@ app = FastAPI(
 @app.get("/")
 async def home():
     return FileResponse(Path(__file__).with_name("index.html"))
+
+
+@app.get("/music")
+async def music_home():
+    return FileResponse(Path(__file__).with_name("music.html"))
+
+
+music_search = music.Search()
+
+
+@app.get("/music/search")
+async def search_music(q: str, source: str = "All"):
+    if source not in music.SOURCES or not 1 <= len(q.strip()) <= 150:
+        raise HTTPException(422, "Choose a source and enter up to 150 characters.")
+    return await music_search.query(source, q.strip(), search_media)
+
+
+@app.get("/music/settings")
+async def preferences():
+    return music.read(root / "music-settings.json", music.Preferences().model_dump())
+
+
+@app.put("/music/settings")
+async def update_preferences(settings: music.Preferences):
+    if settings.source not in music.SOURCES:
+        raise HTTPException(422, "Unknown source.")
+    music.write(root / "music-settings.json", settings.model_dump())
+    return settings
+
+
+@app.get("/music/library")
+async def library():
+    return music.library(root)
+
+
+def track_url(url):
+    return url if music.song_id(url) else media_url(url)
+
+
+@app.post("/music/library")
+async def update_library(edit: music.Edit):
+    if edit.track:
+        edit.track.url = track_url(edit.track.url)
+        if not (edit.track.thumbnail or "").startswith("https://"):
+            edit.track.thumbnail = None
+    try:
+        return music.library(root, edit)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
 
 
 @app.get("/session")
@@ -418,16 +469,30 @@ def preview(info):
     return None
 
 
-def search_media(site, query):
-    config = dict(options, extract_flat=True, playlistend=8, ignoreerrors=True)
-    with youtube_client(config, site == "YouTube") as client:
-        info = client.extract_info(SEARCH[site] + "8:" + query, download=False)
+def search_media(site, query, limit=8):
+    config = dict(
+        options,
+        extract_flat=True,
+        playlistend=limit,
+        ignoreerrors=True,
+        socket_timeout=7,
+        retries=1,
+        extractor_retries=1,
+    )
+    youtube = site in ("YouTube", "YouTube Music")
+    address = (
+        "https://music.youtube.com/search?q=" + quote(query, safe="")
+        if site == "YouTube Music"
+        else f"{SEARCH[site]}{limit}:{query}"
+    )
+    with youtube_client(config, youtube) as client:
+        info = client.extract_info(address, download=False)
         results = []
         for entry in (info or {}).get("entries") or []:
             if not entry or entry.get("is_live"):
                 continue
             link = entry.get("webpage_url") or entry.get("url") or ""
-            if site == "YouTube" and entry.get("id"):
+            if youtube and entry.get("id"):
                 link = YT + entry["id"]
             if site == "SoundCloud" and entry.get("permalink_url"):
                 link = entry["permalink_url"]
@@ -536,7 +601,9 @@ async def inspect(link: Link):
     async with worker:
         try:
             direct = link.photo or media.direct_link(url) or not listed_host(host)
-            if direct:
+            if not link.photo and (song := music.song_id(url)):
+                info = await asyncio.to_thread(music.resolve_song, song)
+            elif direct:
                 info = await asyncio.to_thread(media.inspect_file, url, link.photo)
                 url = info["url"]
             else:
@@ -570,6 +637,7 @@ async def inspect(link: Link):
             title=title,
             rows={r["id"]: r for r in rows},
             mime=info["mime"] if direct else None,
+            variants=info.get("variants") if direct else None,
             expires=time.monotonic() + 1800,
             inspected=time.monotonic(),
             info=None if direct else info,
@@ -609,7 +677,9 @@ def download(job, url, selector, expected):
         job.update(state="Processing", percent=None)
 
     directory = job["directory"]
-    if job.get("mime"):
+    if job.get("variants"):
+        output = music.save_song(job["variants"], directory, progress)
+    elif job.get("mime"):
         output = media.save(url, directory, job["mime"], progress)
         if job["mime"].startswith("image/"):
             return output
@@ -741,6 +811,7 @@ async def run(job, url, selector, expected):
         job.update(state="Failed", error="Cancelled" if job["cancel"] else message)
     finally:
         job.pop("info", None)
+        job.pop("variants", None)
         job["expires"] = time.monotonic() + 3600
 
 
@@ -783,6 +854,8 @@ async def start(choice: Choice):
         state="Starting",
         title=scan["title"],
         mime=scan.get("mime"),
+        variants=scan.get("variants"),
+        audio_only=expected == {"audio"},
         extract_audio=choice.extract_audio,
         info=scan.get("info")
         if time.monotonic() - scan.get("inspected", 0) < 600
@@ -793,6 +866,26 @@ async def start(choice: Choice):
     )
     job["task"] = asyncio.create_task(run(job, scan["url"], selector, expected))
     return {"id": key}
+
+
+@app.post("/music/play")
+async def play_music(link: Link):
+    url = track_url(link.url)
+    for key, job in reversed(jobs.items()):
+        if (
+            job.get("music_url") == url
+            and job["state"] != "Failed"
+            and job.get("expires", float("inf")) > time.monotonic()
+        ):
+            return {"id": key}
+    scan = await inspect(Link(url=url))
+    try:
+        selected = choose_track(scan, "/audio")
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
+    result = await start(Choice(**selected))
+    jobs[result["id"]]["music_url"] = url
+    return result
 
 
 def lookup(key):
@@ -854,8 +947,10 @@ async def file(key: str, request: Request):
         sanitize_filename(job["title"]).encode()[:180].decode(errors="ignore")
         or "Airtube"
     )
+    inline = job.get("audio_only") and request.query_params.get("play") == "1"
     if (
-        os.environ.get("AIRTUBE_ACCEL") == "1"
+        not inline
+        and os.environ.get("AIRTUBE_ACCEL") == "1"
         and request.headers.get("x-airtube-accel") == "1"
     ):
         relative = job["file"].resolve().relative_to(root.resolve())
@@ -879,5 +974,17 @@ async def file(key: str, request: Request):
     return FileResponse(
         job["file"],
         filename=name + job["file"].suffix,
+        content_disposition_type="inline" if inline else "attachment",
+        media_type=(
+            {
+                "m4a": "audio/mp4",
+                "mp3": "audio/mpeg",
+                "webm": "audio/webm",
+                "ogg": "audio/ogg",
+                "opus": "audio/ogg",
+            }.get(job.get("ext"))
+            if inline
+            else None
+        ),
         background=BackgroundTask(release),
     )
