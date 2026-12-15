@@ -24,7 +24,7 @@ services:
         required: false
     environment:
       AIRTUBE_PASSWORD: ${AIRTUBE_PASSWORD:?Set AIRTUBE_PASSWORD in .env}
-    mem_limit: 256m
+    mem_limit: 768m
     pids_limit: 32
 volumes:
   cache:

@@ -28,17 +28,39 @@ sudo docker compose --profile telegram ps
 
 4. Send `/help` or a public link. The website will show a **Telegram** shortcut when it detects the bot. You can close the SSH session. The website and bot share one worker, the saved YouTube session and the prepared files.
 
+### Updating an already paired bot
+
+From the VM, run the following when the bot is idle. This update works with the existing web API and saved pairing. Only the Telegram container is recreated.
+
+```bash
+cd /opt/airtube &&
+git pull --ff-only &&
+sudo docker compose --profile telegram up -d --build --no-deps telegram &&
+sudo docker compose --profile telegram ps
+```
+
+### Using the bot
+
+Paste a link in your private chat. The bot updates a single message with the title, source, preview artwork when available and progress for the current track. Tap **Cancel** while preparing. After a successful upload the playable media replaces the status in your chat. The caption shows the video resolution, file size and duration when available. The original website file stays unchanged.
+
+Tap **Download original** to open the private download in a browser. When available, **Audio only** and **720p** start another download from the same link. These shortcuts remember the last 12 eligible links for up to one hour in bot memory and expire on restart. The bot registers the command menu for the paired chat only.
+
 | Send to the bot | Result |
 | --- | --- |
 | A link | Video with sound when available, preferring up to 1080p, or the audio file or image |
+| `/file LINK` | Send the usual source selection as a document without Telegram conversion |
 | `/720 LINK` | Prefer up to 720p for a smaller video |
 | `/best LINK` | Highest available video resolution with sound when available |
-| `/audio LINK` | Original audio track, or an M4A conversion if only a combined video is available |
+| `/audio LINK` | Playable MP3 or M4A, with conversion when necessary |
 | `/photo LINK` | Direct image or the page's public preview |
 | `/search TITLE` | YouTube results. Reply with a number or `/audio 2` within 15 minutes |
 | `/status`, `/cancel`, `/recent` | Check progress, request cancellation during preparation, or list ready files |
 
-The bot sends files up to 49 MB as documents, below the [Telegram Bot API file limit](https://core.telegram.org/bots/api#senddocument). For larger files or interrupted uploads it sends an authenticated Airtube link. Open that link in a browser and sign in as usual. It contains no password. Open new files within one hour. A server restart clears prepared files.
+The bot uses the [Telegram video player](https://core.telegram.org/bots/api#sendvideo), music player and photo viewer. JPEG and PNG images up to 9.9 MB are sent as photos, which Telegram may compress. Other images are sent as documents. The original stays available through Airtube.
+
+For playback, the bot creates a temporary MP4 with the playback index at the beginning. It copies compatible H.264 video and AAC audio when possible. If needed, it converts short videos to H.264 and AAC and adjusts the resolution and bitrate to fit the 49 MB upload budget. Converting can take time and reduce quality. Video re-encoding is limited to sources up to 200 MB, 12 minutes and 4K pixel count, with a 10-minute processing timeout. Longer compatible files can still be repackaged. The bot container has a 768 MiB memory limit and uses up to two video encoding threads.
+
+If a playback copy cannot be made, the bot falls back to the original document when it fits. Oversized originals requested with `/best` or `/file`, files that cannot fit and failed uploads get an authenticated website download link. Sign in as usual. It contains no password. Open a new file within an hour. Restarting the website clears prepared files.
 
 Setup writes the token, numeric owner ID and HTTPS origin to `.telegram.env` with owner-only permissions. Do not share it or publish the output of `docker compose config`. To change the owner or rotate the token, stop the bot with `sudo docker compose --profile telegram stop telegram`, revoke the old token through BotFather if needed, then repeat setup. For routine updates use `git pull --ff-only && sudo docker compose --profile telegram up -d --build` without pairing again. For a website-only installation leave off `--profile telegram`. If using the optional containerized Caddy, also pass `-f compose.yaml -f compose.public.yaml` as in the deployment guide.
 

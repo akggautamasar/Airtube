@@ -80,7 +80,7 @@ class PublicConnection(http.client.HTTPSConnection):
 
 
 @contextmanager
-def fetch(url):
+def fetch(url, *, timeout=15):
     for _ in range(5):
         parts = urlsplit(url)
         host = parts.hostname or ""
@@ -95,7 +95,7 @@ def fetch(url):
             raise MediaError(
                 "Use a public HTTPS link without credentials or a custom port."
             )
-        connection = PublicConnection(host, timeout=15)
+        connection = PublicConnection(host, timeout=timeout)
         try:
             path = quote(parts.path or "/", safe="/%:;,@!~$&'()*+=-._")
             if parts.query:

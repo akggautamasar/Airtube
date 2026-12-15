@@ -128,10 +128,17 @@ class BotTest(unittest.TestCase):
         ):
             b = bot.Bot(client, api, 32, "https://air.test")
             b.handle("/photo https://photo.example/a")
-            self.assertEqual(telegram_requests[-1].url.path, "/botFAKE/sendDocument")
+            self.assertEqual(telegram_requests[-1].url.path, "/botFAKE/sendPhoto")
             self.assertIn(b"testfile", telegram_requests[-1].content)
             self.assertIn(b"Example.jpg", telegram_requests[-1].content)
-            b.deliver("/jobs/big/file", dict(size=bot.UPLOAD_LIMIT + 1, title="Film"))
+            card = bot.Card(b, "https://example.org/v")
+            card.scan = {"title": "Film"}
+            b.deliver(
+                "/jobs/big/file",
+                dict(size=bot.UPLOAD_LIMIT + 1, title="Film", ext="mkv"),
+                card,
+                "/best",
+            )
             msg = json.loads(telegram_requests[-1].content)
             self.assertIn("https://air.test/jobs/big/file", msg["text"])
             self.assertNotIn("testing-only", msg["text"])
@@ -143,11 +150,19 @@ class BotTest(unittest.TestCase):
 
         def tg(req):
             method = req.url.path.split("/")[-1]
+            if method == "setMyCommands":
+                self.assertEqual(
+                    json.loads(req.content)["scope"], {"type": "chat", "chat_id": 32}
+                )
+                return httpx.Response(200, json={"ok": True, "result": True})
             if method == "getMe":
                 return httpx.Response(
                     200, json={"ok": True, "result": {"username": "TestBot"}}
                 )
             if method == "getUpdates":
+                self.assertIn(
+                    "callback_query", json.loads(req.content)["allowed_updates"]
+                )
                 if json.loads(req.content)["offset"]:
                     raise KeyboardInterrupt
                 updates = [
