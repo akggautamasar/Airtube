@@ -17,6 +17,23 @@ COOKIES = (
 
 
 class SessionTests(unittest.TestCase):
+    def test_saved_cookies_survive_restart(self):
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            patch.object(app, "root", Path(folder)),
+        ):
+            with TestClient(app.app) as client:
+                client.auth = ("air", os.environ["AIRTUBE_PASSWORD"])
+                response = client.put(
+                    "/session", content=COOKIES, headers={"Content-Type": "text/plain"}
+                )
+                self.assertEqual(response.status_code, 200)
+            with TestClient(app.app) as client:
+                client.auth = ("air", os.environ["AIRTUBE_PASSWORD"])
+                self.assertTrue(client.get("/session").json()["configured"])
+                with app.youtube_client(app.options) as ydl:
+                    self.assertEqual(next(iter(ydl.cookiejar)).value, "dummy-session")
+
     def test_upload_use_delete(self):
         with (
             tempfile.TemporaryDirectory() as folder,
