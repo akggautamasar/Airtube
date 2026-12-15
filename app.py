@@ -7,15 +7,17 @@ import shutil
 import subprocess
 import tempfile
 import time
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
+from http.cookiejar import Cookie
 from urllib.parse import parse_qs, urlsplit
 
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse
 from fastapi.security import HTTPBasic
 from pydantic import BaseModel, Field
 from starlette.background import BackgroundTask
+from yt_dlp.cookies import YoutubeDLCookieJar
 from yt_dlp import YoutubeDL
 from yt_dlp.utils import DownloadError, sanitize_filename
 
@@ -37,6 +39,113 @@ options = dict(
     fragment_retries=3,
     skip_unavailable_fragments=False,
 )
+
+
+class CookieFileError(ValueError):
+    pass
+
+
+@contextmanager
+def youtube_client(config):
+    # yt-dlp writes its cookie jar on exit. Keep the supplied session unchanged.
+    with tempfile.TemporaryDirectory(prefix="airtube-session-") as folder:
+        source = root / "youtube-cookies.txt"
+        settings = dict(config)
+        if source.is_file():
+            target = Path(folder) / "cookies.txt"
+            shutil.copyfile(source, target)
+            target.chmod(0o600)
+            settings["cookiefile"] = str(target)
+        with YoutubeDL(settings) as client:
+            yield client
+
+
+def download_error(exc):
+    message = str(exc).lower()
+    if (
+        "not a bot" in message
+        or "confirm you’re" in message
+        or "confirm you're" in message
+    ):
+        if (root / "youtube-cookies.txt").is_file():
+            return (
+                "YouTube still requires verification. Your saved cookies may have expired, "
+                "or YouTube may be rejecting this server connection. Refresh your exported "
+                "YouTube cookies in YouTube session below. Downloads are not guaranteed."
+            )
+        return (
+            "YouTube requires sign-in verification from this server. Open YouTube session "
+            "below to supply an exported cookies.txt file from your own browser."
+        )
+    return "YouTube could not complete the request. Check video availability, server access and the yt-dlp version."
+
+
+def save_cookies(raw):
+    try:
+        text = raw.decode("utf-8-sig")
+        if not text.startswith(("# Netscape HTTP Cookie File", "# HTTP Cookie File")):
+            raise ValueError()
+        selected = []
+        for line in text.splitlines()[1:]:
+            http_only = line.startswith("#HttpOnly_")
+            if http_only:
+                line = line[len("#HttpOnly_") :]
+            elif line.startswith("#") or not line.strip():
+                continue
+            domain, subdomains, path, secure, expiry, name, value = line.split("\t")
+            if subdomains not in ("TRUE", "FALSE") or secure not in ("TRUE", "FALSE"):
+                raise ValueError()
+            if (
+                not path.startswith("/")
+                or not name
+                or (expiry and not expiry.isdigit())
+            ):
+                raise ValueError()
+            if domain.startswith(".") != (subdomains == "TRUE"):
+                raise ValueError()
+            domain = domain.lower()
+            if domain.lstrip(".") != "youtube.com" and not domain.endswith(
+                ".youtube.com"
+            ):
+                continue
+            expires = int(expiry) if expiry and int(expiry) else None
+            selected.append(
+                Cookie(
+                    0,
+                    name,
+                    value,
+                    None,
+                    False,
+                    domain,
+                    subdomains == "TRUE",
+                    domain.startswith("."),
+                    path,
+                    True,
+                    secure == "TRUE",
+                    expires,
+                    expires is None,
+                    None,
+                    None,
+                    {"HTTPOnly": ""} if http_only else {},
+                )
+            )
+        if not selected:
+            raise ValueError()
+    except Exception:
+        # Parser errors can contain session values. Do not expose their contents.
+        raise CookieFileError(
+            "Choose a Netscape cookies.txt export containing YouTube cookies."
+        ) from None
+    fd, temporary = tempfile.mkstemp(prefix="cookies-", dir=root)
+    os.close(fd)
+    try:
+        output = YoutubeDLCookieJar(temporary)
+        for cookie in selected:
+            output.set_cookie(cookie)
+        output.save(ignore_discard=True, ignore_expires=True)
+        os.replace(temporary, root / "youtube-cookies.txt")
+    finally:
+        Path(temporary).unlink(missing_ok=True)
 
 
 def authenticate(credentials=Depends(HTTPBasic())):
@@ -85,6 +194,38 @@ app = FastAPI(
 @app.get("/")
 async def home():
     return FileResponse(Path(__file__).with_name("index.html"))
+
+
+@app.get("/session")
+async def session_status():
+    return {"configured": (root / "youtube-cookies.txt").is_file()}
+
+
+@app.put("/session")
+async def upload_session(request: Request):
+    if request.headers.get("content-type", "").split(";")[0] != "text/plain":
+        raise HTTPException(415, "Upload a text cookies file.")
+    raw = bytearray()
+    async for chunk in request.stream():
+        raw.extend(chunk)
+        if len(raw) > 256 * 1024:
+            raise HTTPException(413, "Cookie file must be smaller than 256 KB.")
+    if worker.locked():
+        raise HTTPException(409, "Wait for the current request to finish.")
+    async with worker:
+        try:
+            save_cookies(raw)
+        except CookieFileError as exc:
+            raise HTTPException(422, str(exc)) from None
+    return {"configured": True}
+
+
+@app.delete("/session")
+async def delete_session():
+    if worker.locked():
+        raise HTTPException(409, "Wait for the current request to finish.")
+    (root / "youtube-cookies.txt").unlink(missing_ok=True)
+    return {"configured": False}
 
 
 def video_id(link):
@@ -156,7 +297,7 @@ class Choice(BaseModel):
 
 
 def inspect_video(url):
-    with YoutubeDL(options) as client:
+    with youtube_client(options) as client:
         return client.extract_info(url, download=False)
 
 
@@ -170,11 +311,8 @@ async def inspect(link: Link):
     async with worker:
         try:
             info = await asyncio.to_thread(inspect_video, url)
-        except DownloadError:
-            raise HTTPException(
-                422,
-                "YouTube could not provide formats. Check availability, server access and the yt-dlp version.",
-            )
+        except DownloadError as exc:
+            raise HTTPException(422, download_error(exc)) from None
         rows = formats(info)
         if info.get("is_live") or not rows:
             raise HTTPException(422, "No supported on-demand formats found.")
@@ -220,7 +358,7 @@ def download(job, url, selector, expected):
         progress_hooks=[progress],
         postprocessor_hooks=[post],
     )
-    with YoutubeDL(config) as client:
+    with youtube_client(config) as client:
         client.extract_info(url, download=True)
     files = list(directory.glob("media.*"))
     if len(files) != 1 or files[0].suffix == ".part":
@@ -260,6 +398,8 @@ async def run(job, url, selector, expected):
         message = (
             str(exc)
             if type(exc) is ValueError
+            else download_error(exc)
+            if isinstance(exc, DownloadError)
             else "Download failed. Check server access and disk space, then refresh formats."
         )
         job.update(state="Failed", error="Cancelled" if job["cancel"] else message)

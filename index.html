@@ -261,6 +261,40 @@
         ><a hidden id="save" class="primary" download>Download ↓</a>
       </div>
     </section>
+    <section>
+      <details id="session-panel">
+        <summary>YouTube session</summary>
+        <p>
+          If YouTube asks for verification, export YouTube cookies from your own
+          signed-in browser and select the file below. This may help, but access
+          from the server can still be restricted.
+        </p>
+        <p>
+          Cookies grant access to your YouTube session. Keep the file private.
+          Using an account with a downloader can result in account restrictions.
+        </p>
+        <p>
+          <a
+            href="https://github.com/yt-dlp/yt-dlp/wiki/Extractors#exporting-youtube-cookies"
+            target="_blank"
+            rel="noopener noreferrer"
+            >Cookie export instructions</a
+          >
+        </p>
+        <form id="session-form">
+          <input
+            id="cookie-file"
+            type="file"
+            accept=".txt,text/plain"
+            aria-label="YouTube cookies.txt"
+            required
+          />
+          <button id="session-save" type="submit">Save session</button>
+        </form>
+        <p id="session-state" role="status"></p>
+        <button id="session-remove" type="button">Remove saved session</button>
+      </details>
+    </section>
   </main>
   <footer>
     <span>Only download content you own or have permission to save.</span
@@ -294,6 +328,51 @@
         );
       return d;
     }
+    function sessionState(saved) {
+      $("session-state").textContent = saved
+        ? "Cookies saved on your server. Retry Show formats."
+        : "No session saved.";
+      $("session-remove").hidden = !saved;
+    }
+    $("session-form").onsubmit = async (event) => {
+      event.preventDefault();
+      const file = $("cookie-file").files[0];
+      if (!file) return;
+      if (file.size > 256 * 1024) {
+        $("session-state").textContent =
+          "Cookie file must be smaller than 256 KB.";
+        return;
+      }
+      $("session-save").disabled = true;
+      try {
+        const response = await fetch("/session", {
+          method: "PUT",
+          headers: { "Content-Type": "text/plain" },
+          body: file,
+        });
+        const result = await response.json();
+        if (!response.ok)
+          throw Error(result.detail || "Unable to save session.");
+        sessionState(result.configured);
+        $("cookie-file").value = "";
+      } catch (error) {
+        $("session-state").textContent = error.message;
+      } finally {
+        $("session-save").disabled = false;
+      }
+    };
+    $("session-remove").onclick = async () => {
+      try {
+        sessionState((await api("/session", "DELETE")).configured);
+      } catch (error) {
+        $("session-state").textContent = error.message;
+      }
+    };
+    api("/session")
+      .then((result) => sessionState(result.configured))
+      .catch(() => {
+        $("session-state").textContent = "Unable to check saved session.";
+      });
     function lock(value) {
       busy = value;
       $("find").disabled = value;
@@ -375,6 +454,7 @@
         selectMode(0);
       } catch (e) {
         $("error").textContent = e.message;
+        if (e.message.includes("verification")) $("session-panel").open = true;
       } finally {
         lock(false);
         $("url").readOnly = false;
@@ -396,6 +476,7 @@
       } catch (e) {
         lock(false);
         $("error").textContent = e.message;
+        if (e.message.includes("verification")) $("session-panel").open = true;
       }
     };
     async function watch(id) {
@@ -445,6 +526,7 @@
         $("state").textContent = "Cancelling…";
       } catch (e) {
         $("error").textContent = e.message;
+        if (e.message.includes("verification")) $("session-panel").open = true;
       }
     };
     const last = localStorage.getItem("job");

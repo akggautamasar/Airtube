@@ -34,6 +34,19 @@ Keep SSH running. Open http://127.0.0.1:18120 and sign in as **air** with the va
 ## Limits and maintenance
 
 - One job at a time, one server process. Leave at least twice the estimated combined size plus 1 GiB free on Docker's volume disk. Estimates may be missing or inaccurate. Cancellation takes effect at the next progress callback or after processing. Restarting discards cached jobs.
-- Only on-demand tracks returned to the VM are available. YouTube may restrict cloud IPs, formats, regions or sign-in requirements. No login cookies, DRM handling, active live streams or bulk playlist downloads. Try a short authorized upload before a large download.
+- Only on-demand tracks returned to the VM are available. YouTube may restrict cloud IPs, formats, regions or sign-in requirements. No DRM handling, active live streams or bulk playlist downloads. Optional YouTube cookies can be supplied as described below. Try a short authorized upload before a large download.
 - Troubleshoot with `docker compose logs --tail 80` and `df -h`. Keep logs private. For updates use `git pull --ff-only` and `docker compose up -d --build --pull`. If YouTube changes, update the yt-dlp pin in requirements.txt to a tested release and rebuild.
 - Local test with Python 3.11+, Node 24 and FFmpeg installed, inside a fresh virtual environment: `pip install -r requirements.txt httpx` then `python test_app.py`. The test substitutes local media for YouTube extraction and exercises actual HTTP downloads, merging, track checks, authentication and range requests.
+
+
+## YouTube asks you to confirm you are not a bot
+
+This is a response from YouTube to the server's request. Airtube can now use an exported YouTube cookie session for both format discovery and downloads. Cookies may help, but YouTube can still reject the session or the server IP. This feature does not guarantee access or all formats.
+
+Update the VM with `git pull --ff-only` then `sudo docker compose up -d --build`. Refresh the website, open **YouTube session**, choose the exported Netscape `cookies.txt` file and select **Save session**. Retry **Show formats**. Use **Remove saved session** to delete it when no longer needed. Removal waits for the current request to finish.
+
+On Android, Firefox supports the [cookies.txt extension by Lennon Hill](https://addons.mozilla.org/en-US/firefox/addon/cookies-txt/), also listed in the [yt-dlp FAQ](https://github.com/yt-dlp/yt-dlp/wiki/FAQ#how-do-i-pass-cookies-to-yt-dlp). Review its permissions. Allow it in private browsing, open a private tab, sign in to YouTube, visit https://www.youtube.com/robots.txt in that same tab, export cookies for youtube.com, then close the private session. Follow the [upstream export instructions](https://github.com/yt-dlp/yt-dlp/wiki/Extractors#exporting-youtube-cookies) for details and desktop alternatives. YouTube rotates cookies, so a later failure may require a fresh export.
+
+Cookie files give access to your signed-in session. Never post them in chats or commit them. Upstream warns that using an account with yt-dlp can lead to account restrictions. Airtube stores only cookies for youtube.com and its subdomains in the Docker cache volume, with owner-only file permissions. It uses a temporary copy for each request and deletes that copy afterwards. Uploaded cookies persist across container restarts until removed. The upload limit is 256 KiB. The file is not served through download endpoints. Use the existing SSH tunnel or HTTPS to access the private app.
+
+Run `python -m unittest test_app test_session` for local media integration and session handling tests. These do not verify YouTube acceptance of real cookies on Oracle.
