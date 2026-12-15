@@ -1,0 +1,23 @@
+{$AIRTUBE_HOST} {
+	header {
+		X-Content-Type-Options nosniff
+		Referrer-Policy same-origin
+	}
+	request_body {
+		max_size 300KB
+	}
+	reverse_proxy {$AIRTUBE_UPSTREAM:airtube:8080} {
+		header_up X-Airtube-Accel 1
+		@download {
+			status 200
+			header X-Accel-Redirect *
+		}
+		handle_response @download {
+			root * {$AIRTUBE_FILES:/srv/downloads}
+			rewrite * {rp.header.X-Accel-Redirect}
+			header Content-Disposition {rp.header.Content-Disposition}
+			header Cache-Control "private, no-store"
+			file_server
+		}
+	}
+}

@@ -494,7 +494,7 @@
         else $("bar").value = j.percent;
         const ready = j.state === "Ready";
         $("state").textContent = ready
-          ? size(j.size) + " · Available for one hour after completion"
+          ? size(j.size) + " · Ready to download"
           : j.error ||
             j.state +
               (j.state === "Downloading"

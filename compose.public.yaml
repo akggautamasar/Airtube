@@ -1,0 +1,25 @@
+services:
+  airtube:
+    environment:
+      AIRTUBE_ACCEL: "1"
+  web:
+    build:
+      context: ./deploy
+      dockerfile: Dockerfile.caddy
+    restart: unless-stopped
+    depends_on:
+      - airtube
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      AIRTUBE_HOST: ${AIRTUBE_HOST:?Set AIRTUBE_HOST in .env}
+    volumes:
+      - cache:/srv/downloads:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    mem_limit: 256m
+    pids_limit: 128
+volumes:
+  caddy_data:
+  caddy_config:

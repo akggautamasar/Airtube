@@ -1,0 +1,3 @@
+FROM caddy:2.10.2-alpine
+COPY --chmod=0644 Caddyfile /etc/caddy/Caddyfile
+RUN AIRTUBE_HOST=localhost caddy adapt --config /etc/caddy/Caddyfile --adapter caddyfile > /dev/null

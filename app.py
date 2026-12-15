@@ -10,10 +10,10 @@ import time
 from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 from http.cookiejar import Cookie
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, urlsplit, quote
 
 from fastapi import Depends, FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from fastapi.security import HTTPBasic
 from pydantic import BaseModel, Field
 from starlette.background import BackgroundTask
@@ -461,20 +461,39 @@ async def cancel(key: str):
     return {"ok": True}
 
 
-@app.get("/jobs/{key}/file")
-async def file(key: str):
+@app.api_route("/jobs/{key}/file", methods=["GET", "HEAD"])
+async def file(key: str, request: Request):
     job = lookup(key)
     if job["state"] != "Ready":
         raise HTTPException(409, "File unavailable")
+    # Permit a later Range retry for a large file. A server restart still clears jobs.
+    job["expires"] = time.monotonic() + 24 * 3600
+    name = (
+        sanitize_filename(job["title"]).encode()[:180].decode(errors="ignore")
+        or "Airtube"
+    )
+    if (
+        os.environ.get("AIRTUBE_ACCEL") == "1"
+        and request.headers.get("x-airtube-accel") == "1"
+    ):
+        relative = job["file"].resolve().relative_to(root.resolve())
+        if not re.fullmatch(
+            r"airtube-job-[A-Za-z0-9_-]+/media\.[A-Za-z0-9]+", relative.as_posix()
+        ):
+            raise HTTPException(409, "Invalid download path")
+        return Response(
+            headers={
+                "X-Accel-Redirect": "/" + relative.as_posix(),
+                "Content-Disposition": "attachment; filename*=UTF-8''"
+                + quote(name + job["file"].suffix),
+                "Cache-Control": "private, no-store",
+            }
+        )
     job["readers"] += 1
 
     async def release():
         job["readers"] -= 1
 
-    name = (
-        sanitize_filename(job["title"]).encode()[:180].decode(errors="ignore")
-        or "Airtube"
-    )
     return FileResponse(
         job["file"],
         filename=name + job["file"].suffix,
