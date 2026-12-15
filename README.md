@@ -1,6 +1,46 @@
 # Airtube
 
-A private, mobile-friendly YouTube downloader for one person on an Oracle Ubuntu VM. Use only for downloads you have permission to make and that the service allows.
+A private, mobile-friendly downloader for videos, Reels, audio and photos, with an optional owner-only Telegram bot. Use only for downloads you have permission to make and that the service allows.
+
+## Find media
+
+- **Paste link** recognizes single public media links. Open **Supported sites** to filter the 39 named platforms, including Instagram, YouTube, TikTok, Snapchat Spotlight, Bluesky, Vimeo, Flickr, Loom, Audiomack and ESPNcricinfo. Site support depends on availability and the installed extractor. Share links and content restricted by sign-in, region or audience may fail.
+- **Search** looks up titles on YouTube, SoundCloud, Bilibili or Niconico. Tap a result, then choose quality and audio with the format buttons.
+- **Photo** accepts a direct photo link or a page that publishes a preview image. A page preview may be a thumbnail or site logo. Use the direct image address for the source file. One image at a time.
+- **Recent downloads** shows up to 12 prepared files from both Telegram and the website. Use **Save** for a standard download or tap the title to reopen download options, including **Fast download** on supported browsers.
+- Other public HTTPS sites can work if they link directly to supported media or publish an Open Graph audio or video file. The fallback does not run scripts, load embedded players or bypass source restrictions. It checks addresses before each connection and redirect and sends no account cookies. Supported file types include JPEG, PNG, GIF, WebP, AVIF, MP4, WebM, MOV, MKV, MP3, M4A, AAC, FLAC, Ogg and WAV. The source must send an appropriate content type. Direct files are limited to 40 MiB for images or 12 GiB for audio and video, subject to free disk space.
+
+## Private Telegram bot
+
+Use a dedicated bot. Only the paired Telegram user can request files in a private chat. Group messages and other senders are ignored. The bot connects out to Telegram using long polling. There is no new public port, webhook or change to Caddy. Messages and uploaded files go through Telegram, so avoid sending sensitive or signed links.
+
+1. In [@BotFather](https://t.me/BotFather), send `/newbot`, choose a display name and an available username ending in `bot`. Keep the token private.
+2. Finish active downloads before rebuilding. From an interactive SSH shell on the VM, run the following for an installation using the existing host Caddy. Replace the example hostname with your own HTTPS origin. Requires Python 3 and Docker Compose v2.24 or newer.
+3. Paste the token only at the hidden terminal prompt. Open the one-time Telegram link printed by setup and press **Start** within five minutes. Keep the link private. The command continues once paired.
+
+```bash
+cd /opt/airtube &&
+git pull --ff-only &&
+python3 deploy/setup_telegram.py https://airtube.duckdns.org &&
+sudo docker compose --profile telegram up -d --build &&
+sudo docker compose --profile telegram ps
+```
+
+4. Send `/help` or a public link. The website will show a **Telegram** shortcut when it detects the bot. You can close the SSH session. The website and bot share one worker, the saved YouTube session and the prepared files.
+
+| Send to the bot | Result |
+| --- | --- |
+| A link | Video with sound when available, preferring up to 1080p, or the audio file or image |
+| `/720 LINK` | Prefer up to 720p for a smaller video |
+| `/best LINK` | Highest available video resolution with sound when available |
+| `/audio LINK` | Original audio track, or an M4A conversion if only a combined video is available |
+| `/photo LINK` | Direct image or the page's public preview |
+| `/search TITLE` | YouTube results. Reply with a number or `/audio 2` within 15 minutes |
+| `/status`, `/cancel`, `/recent` | Check progress, request cancellation during preparation, or list ready files |
+
+The bot sends files up to 49 MB as documents, below the [Telegram Bot API file limit](https://core.telegram.org/bots/api#senddocument). For larger files or interrupted uploads it sends an authenticated Airtube link. Open that link in a browser and sign in as usual. It contains no password. Open new files within one hour. A server restart clears prepared files.
+
+Setup writes the token, numeric owner ID and HTTPS origin to `.telegram.env` with owner-only permissions. Do not share it or publish the output of `docker compose config`. To change the owner or rotate the token, stop the bot with `sudo docker compose --profile telegram stop telegram`, revoke the old token through BotFather if needed, then repeat setup. For routine updates use `git pull --ff-only && sudo docker compose --profile telegram up -d --build` without pairing again. For a website-only installation leave off `--profile telegram`. If using the optional containerized Caddy, also pass `-f compose.yaml -f compose.public.yaml` as in the deployment guide.
 
 ## Public website
 
@@ -8,7 +48,7 @@ For access from any browser without Termux, use the [public HTTPS deployment gui
 
 ## Deploy on Oracle
 
-Requires Git, OpenSSL and Docker Engine with Compose v2. Run on the VM with a Docker-enabled account. The image uses Debian, Node, yt-dlp with its default extras, and FFmpeg. It uses the host architecture (ARM64 or x86-64).
+Requires Git, OpenSSL and Docker Engine with Compose v2.24 or newer. Run on the VM with a Docker-enabled account. The image uses Debian, Node, yt-dlp with its default extras, and FFmpeg. It uses the host architecture (ARM64 or x86-64).
 
 ```bash
 git clone https://github.com/akggautamasar/Airtube.git
@@ -17,7 +57,6 @@ umask 077
 test -f .env || printf 'AIRTUBE_PASSWORD=%s\n' "$(openssl rand -hex 24)" > .env
 docker compose up -d --build
 docker compose ps
-cat .env
 ```
 
 Keep that password private. Leave port 18120 closed in Oracle's firewall. On your phone in Termux or on your computer, use your usual SSH key and replace YOUR_VM_IP.
@@ -31,8 +70,8 @@ Keep SSH running. Open http://127.0.0.1:18120 and sign in as **air** with the va
 ## Download
 
 1. Paste a video or Shorts URL and select **Show formats**. Playlist parameters are ignored.
-2. Choose **Video + sound**. Pick a resolution (3840×2160 for standard 4K or 7680×4320 for standard 8K) and, if offered, an audio track. Format numbers distinguish similar streams. Separate streams are merged into MKV without re-encoding. Combined streams retain their original container. Use a compatible player such as VLC.
-3. Alternatively choose **Audio only** or **Video only** for a standalone source track. No MP3 conversion or upscaling.
+2. Choose **Video + sound** when available. Pick a resolution (3840×2160 for standard 4K or 7680×4320 for standard 8K) and, if offered, an audio track. Format numbers distinguish similar streams. Separate streams are merged into MKV without re-encoding. Combined streams retain their original container. Use a compatible player such as VLC.
+3. Choose **Audio only** or **Video only** for standalone source tracks. If a video has sound but no standalone audio, the M4A button converts its audio to AAC.
 4. Select **Prepare file**. Progress is per track and can restart for audio. Select **Download** when ready. Completed files expire after an hour unless downloaded. Starting a file download extends retention to 24 hours for later retries. Reloading the page in the same browser restores the most recent job.
 
 ## Limits and maintenance
@@ -53,7 +92,7 @@ On Android, Firefox supports the [cookies.txt extension by Lennon Hill](https://
 
 Cookie files give access to your signed-in session. Never post them in chats or commit them. Upstream warns that using an account with yt-dlp can lead to account restrictions. Airtube stores only cookies for youtube.com and its subdomains in the Docker cache volume, with owner-only file permissions. It uses a temporary copy for each request and deletes that copy afterwards. Uploaded cookies persist across container restarts until removed. The upload limit is 256 KiB. The file is not served through download endpoints. Use the existing SSH tunnel or HTTPS to access the private app.
 
-Run `python -m unittest test_app test_session` for local media integration and session handling tests. These do not verify YouTube acceptance of real cookies on Oracle.
+Run `python -m unittest discover -v` for media, private bot, pairing, link matching, session and delivery tests. Telegram and source responses are simulated. Set `CADDY_BIN` to include the optional gateway test. These do not verify YouTube acceptance of real cookies on Oracle.
 
 
 ## Saved login and automatic cookies

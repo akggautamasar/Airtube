@@ -250,39 +250,147 @@
     .more{color:#4938ce;border:0;padding:6px 0;font-size:14px}
     button:focus-visible{outline:3px solid #aa9bff;outline-offset:2px}
     @media(max-width:530px){.media{gap:10px}.art,#results .art{flex-basis:33%;aspect-ratio:1.26}#choices h2,#results strong{font-size:15px}.picks{grid-template-columns:repeat(2,minmax(0,1fr))}.media small{font-size:12px}}
+body{background:radial-gradient(ellipse at 72% 4%,#ebe7ff 0,transparent 43%),#f6f7fc;color:#191c36}
+header,main,footer{width:min(91%,780px)}
+header{padding:22px 0 12px}
+.intro,.tools,.tools a,.tools button,#sources,.marks,#modes button,.catalogue-top,.recent-row,#ready-title{display:flex;align-items:center}
+.tools{gap:10px}
+.tools a,.tools button{padding:10px;border-radius:12px;gap:8px;font-size:14px;background:#ffffffb8;border:1px solid #daddeb}
+.tools svg,.marks svg,#modes svg{width:20px;height:20px}
+.tools a svg{color:#209ddf}
+.intro{justify-content:space-between;gap:12px;margin:14px 0 20px}
+h1{font-size:clamp(31px,6vw,53px);margin:0 0 9px}
+.intro p{margin:0;font-size:clamp(14px,2vw,17px)}
+.hero{width:29%;flex-shrink:0;filter:drop-shadow(1px 8px 9px #27244c18)}
+#composer{padding:22px 26px 14px;border-radius:22px;box-shadow:0 15px 40px #4039680a,0 2px 5px #40396806}
+#modes{gap:26px;margin-bottom:21px}
+#modes button{gap:7px;justify-content:center}
+#modes svg{fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+#url{padding:15px 14px}
+#paste{padding:9px 11px}
+.primary{background:linear-gradient(115deg,#654cf1,#513bd2);box-shadow:0 4px 10px #4f38d11c}
+#providers{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:14px}
+#providers button{border-radius:22px;font-size:13px;padding:8px 12px}
+#providers [aria-pressed=true]{color:#4832bc;border-color:#b4a7ff;background:#f4f2ff}
+#sources,.catalogue-top,#ready-title,.recent-row{justify-content:space-between;gap:8px}
+#sources{margin-top:12px}
+.marks{gap:10px}
+#hint{margin-top:14px}
+#show-sites,#refresh,#close-sites{background:none;border:0;font-size:13px;padding:9px 0;color:#5342c8}
+#close-sites{font-size:24px;width:40px;padding:0}
+dialog{width:min(92%,510px);border:0;color:inherit;border-radius:22px;padding:22px;max-height:85dvh}
+dialog::backdrop{background:#15163069;backdrop-filter:blur(3px)}
+#filter{width:100%;margin:16px 0}
+#site-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;max-height:40dvh;overflow:auto;margin-bottom:16px}
+#site-list div{background:#f5f6fb;border-radius:10px;padding:10px;font-size:14px;overflow-wrap:anywhere}
+#site-list small{font-size:11px}
+#job,#ready{scroll-margin-top:12px}
+#ready h2{font-size:18px}
+.recent-row{margin-top:12px;border-top:1px solid #e7e7f1;padding-top:12px}
+.recent-row .reopen{flex:1;min-width:0;text-align:left;border:0;background:none;padding:4px 0}
+.recent-row .reopen small{font-weight:400}
+.recent-row strong{display:block;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;font-size:14px}
+.recent-row a{padding:9px 12px;white-space:nowrap;color:#5041bf;font-size:13px}
+#session-card{background:transparent;box-shadow:none;border:none;padding:5px 0;color:#555f7c;font-size:14px}
+#session-panel[open]{background:white;padding:16px;border-radius:16px;border:1px solid #e0e4ef}
+#cover.photo{aspect-ratio:1}
+#cover.photo img{object-fit:contain;background:#f2f3fb}
+@media(max-width:600px){
+  header{padding:16px 0 4px}
+  main{padding-top:0}
+  .intro{margin:22px 0;gap:0}
+  .hero{width:27%}
+  #composer{padding:12px 15px 8px;border-radius:18px}
+  #modes{gap:0;justify-content:space-between;margin-bottom:16px}
+  #modes button{gap:5px;font-size:14px}
+  #modes svg{width:17px}
+  .intro p{max-width:31ch;font-size:13px}
+  #providers button{padding:8px;font-size:12px}
+  #url{padding:14px 9px}
+  #sources{margin-top:7px}
+  .marks{gap:7px}
+  #show-sites{font-size:12px}
+  .tools{gap:6px}
+  .logo{font-size:21px}
+  .logo svg{width:34px}
+  .tools a{font-size:13px}
+}
+@media(max-width:365px){.hero{display:none}#modes button{font-size:13px}.marks{gap:4px}.marks svg{width:17px}.intro p{max-width:none}}
   </style>
+  <meta name="theme-color" content="#f6f6fc" />
   <header>
     <div class="logo">
-      <svg viewBox="0 0 40 40" fill="none">
-        <rect width="40" height="40" rx="13" fill="#5342dc" />
-        <path d="M15 10L30 19L15 28Z" fill="white" />
-        <path
-          d="M11 31H29"
-          stroke="white"
-          stroke-width="2.5"
-          stroke-linecap="round"
-        /></svg
-      >Airtube
+      <svg viewBox="0 0 40 40" fill="none" aria-hidden="true">
+        <rect width="40" height="40" rx="13" fill="#5943dc"/>
+        <path d="M15 9L30 18L15 27Z" fill="white"/>
+        <path d="M11 31H29" stroke="white" stroke-width="2.6" stroke-linecap="round"/>
+      </svg>Airtube
     </div>
-    <button class="quiet" id="settings">YouTube session</button>
+    <div class="tools">
+      <a hidden id="telegram" target="_blank" rel="noreferrer"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M21 3.5 18 20c-.2 1-1 1.2-1.8.7l-5.4-4-2.6 2.5c-.3.3-.5.4-1 .4l.5-5.5L17.8 5.9c.5-.4-.1-.5-.5-.2L5 13.4l-5-1.6c-.9-.3-.9-.9.2-1.3l19.6-8c.9-.3 1.4.1 1.2 1Z"/></svg>Telegram</a>
+      <button id="settings" aria-label="YouTube session" title="YouTube session">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M3 7h3m6 0h9M3 17h9m6 0h3"/><circle cx="9" cy="7" r="3"/><circle cx="15" cy="17" r="3"/></svg>
+      </button>
+    </div>
   </header>
   <main>
-    <h1>Download <em>video &amp; audio</em></h1>
-    <section>
-      <nav id="modes"><button class="active" type="button">Paste link</button><button type="button">Keyword search</button></nav>
-      <label hidden id="site-label">Search site<select id="provider"><option>YouTube</option><option>SoundCloud</option><option>Bilibili</option><option>Niconico</option></select></label>
+    <div class="intro">
+      <div><h1>Save your <em>media.</em></h1><p>Videos, audio and photos from a single link.</p></div>
+      <svg class="hero" viewBox="0 0 218 122" fill="none" aria-hidden="true">
+        <defs>
+          <linearGradient id="card" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#8976ff"/><stop offset="1" stop-color="#4d35cc"/></linearGradient>
+          <linearGradient id="sunset" x1="0" y1="0" x2="0.7" y2="1"><stop stop-color="#ffcb7f"/><stop offset="1" stop-color="#ff916e"/></linearGradient>
+        </defs>
+        <g transform="rotate(-15 62 68)">
+          <rect x="20" y="25" width="76" height="76" rx="13" fill="#fff"/>
+          <rect x="25" y="30" width="66" height="66" rx="9" fill="url(#sunset)"/>
+          <circle cx="44" cy="49" r="8" fill="#fff3d1"/>
+          <path d="M25 75l14-10q4-3 8 0l30 23v8H34q-9 0-9-9" fill="#fb775c"/>
+          <path d="m25 86 37-32q5-4 9 0l20 16v17q0 9-9 9H34q-9 0-9-10" fill="#de555c"/>
+        </g>
+        <g transform="rotate(6 116 60)">
+          <rect x="68" y="15" width="108" height="82" rx="16" fill="url(#card)" stroke="#fff" stroke-width="5"/>
+          <path d="M112 42q0-5 5-2l20 13q5 3 0 6l-20 12q-5 3-5-2Z" fill="white"/>
+        </g>
+        <g transform="rotate(-9 172 86)">
+          <rect x="147" y="60" width="53" height="51" rx="14" fill="#252148" stroke="#fff" stroke-width="4"/>
+          <path d="M168 93V78l14-3v15" stroke="#fff" stroke-width="3.5" stroke-linejoin="round"/>
+          <ellipse cx="164" cy="94" rx="5.6" ry="4.2" fill="white"/><ellipse cx="178" cy="91" rx="5.6" ry="4.2" fill="white"/>
+        </g>
+        <path d="m193 12 3 8 8 3-8 3-3 8-3-8-8-3 8-3Z" fill="#8b7cf6"/>
+      </svg>
+    </div>
+    <section id="composer">
+      <nav id="modes" aria-label="Find media">
+        <button type="button" class="active" aria-pressed="true"><svg viewBox="0 0 24 24"><path d="M9 14 15 8M9 8l3-3a5 5 0 0 1 7 7l-3 3M15 16l-3 3a5 5 0 0 1-7-7l3-3"/></svg>Paste link</button>
+        <button type="button" aria-pressed="false"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="1.4"/><path d="m4 18 4-4 3 3 5-6 5 5"/></svg>Photo</button>
+        <button type="button" aria-pressed="false"><svg viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>Search</button>
+      </nav>
+      <div id="site-label" hidden><div id="providers" role="group" aria-label="Search site"><button aria-pressed="true">YouTube</button><button>SoundCloud</button><button>Bilibili</button><button>Niconico</button></div></div>
       <form id="form"><div class="entry">
-        <input
-          type="text"
-          required
-          id="url"
-          aria-label="Media link or search terms"
-          placeholder="Paste a media link"
-          maxlength="2048"
-        /><button id="paste" type="button">Paste</button></div><button class="primary" id="find">Show formats →</button>
+        <input type="text" required id="url" autocomplete="off" autocapitalize="none" spellcheck="false"
+          aria-label="Media link or search terms" placeholder="Paste a media link" maxlength="2048"/>
+        <button id="paste" type="button">Paste</button></div><button class="primary" id="find">Show formats →</button>
       </form>
+      <small id="hint" hidden>Save a direct image or the preview photo shared by a public page.</small>
+      <div id="sources">
+        <span class="marks" aria-hidden="true">
+          <svg viewBox="0 0 24 24"><rect x="1" y="4" width="22" height="16" rx="5" fill="#ed1935"/><path d="m10 8 6 4-6 4Z" fill="white"/></svg>
+          <svg viewBox="0 0 24 24"><defs><linearGradient id="ig" x1="0" y1="1" x2=".8" y2="0"><stop stop-color="#ffa524"/><stop offset=".5" stop-color="#ec3069"/><stop offset="1" stop-color="#8340df"/></linearGradient></defs><rect x="2" y="2" width="20" height="20" rx="6" fill="url(#ig)"/><g stroke="white" fill="none" stroke-width="1.6"><rect x="5" y="5" width="14" height="14" rx="4"/><circle cx="12" cy="12" r="3.4"/></g><circle cx="16.4" cy="7.7" r="1" fill="white"/></svg>
+          <svg viewBox="0 0 24 24"><path fill="#141729" d="M14 2h3a6 6 0 0 0 5 5v4a10 10 0 0 1-5-2v7a7 7 0 1 1-8-7v4a3 3 0 1 0 4 3V2Z"/></svg>
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10.5" fill="#2377ee"/><path d="M13.5 22.4V14h3l.5-3h-3.5V9q0-2 2-2H17V4h-2q-5 0-5 5v2H7v3h3v8Z" fill="white"/></svg>
+          <svg viewBox="0 0 26 24"><path fill="#fa6717" d="M11 6a7 7 0 0 1 10 5 4 4 0 1 1 0 8H11Z"/><path d="M2 14v3m3-6v7m3-9v9" stroke="#fa6717" stroke-width="2" stroke-linecap="round"/></svg>
+        </span>
+        <button type="button" id="show-sites">Supported sites →</button>
+      </div>
     </section>
-    <details><summary>Supported links</summary><p>Paste a single public Instagram Reel or video post, YouTube video, TikTok, Facebook video, X post, Vimeo, Dailymotion, SoundCloud, Bilibili, Niconico, Twitch clip or recording, Reddit video, Pinterest pin, TED talk, Rumble, Streamable, Bandcamp track, Mixcloud or Imgur video. Availability varies by site.</p></details>
+    <dialog id="catalogue">
+      <div class="catalogue-top"><h2>Supported sites</h2><button id="close-sites" aria-label="Close">×</button></div>
+      <small>Paste a single public link from these sites. Search is available on four of them.</small>
+      <input id="filter" type="search" placeholder="Find a site" aria-label="Find a site"/>
+      <div id="site-list"></div>
+      <small>Other sites can work if they share direct HTTPS files or publish a media link in their page metadata. Try Photo for preview images.</small>
+    </dialog>
     <section hidden id="results" aria-live="polite"></section>
     <div role="alert" id="error"></div>
     <section hidden id="choices">
@@ -309,7 +417,11 @@
         <button hidden id="fast">Fast download</button><button hidden id="stop-fast">Stop transfer</button><a hidden id="export" download>Save to Downloads</a><button hidden id="discard">Clear temporary copy</button><small id="fast-state" role="status"></small>
       </div>
     </section>
-    <section>
+    <section id="ready" hidden>
+        <div id="ready-title"><h2>Recent downloads</h2><button id="refresh">Refresh</button></div>
+        <div id="files"></div>
+    </section>
+    <section id="session-card">
       <details id="session-panel">
         <summary>YouTube session</summary>
         <p>
@@ -358,7 +470,7 @@
     const size = (n) =>
       !n
         ? ""
-        : n >= 1073741824
+        : n < 104858 ? Math.max(1, Math.round(n/1024)) + " KB" : n >= 1073741824
           ? (n / 1073741824).toFixed(2) + " GB"
           : (n / 1048576).toFixed(1) + " MB";
     async function api(path, method = "GET", body) {
@@ -376,6 +488,63 @@
         );
       return d;
     }
+const sites = {
+  YouTube:"youtube.com",Instagram:"instagram.com",TikTok:"tiktok.com",Facebook:"facebook.com","X / Twitter":"x.com",Vimeo:"vimeo.com",Dailymotion:"dailymotion.com",SoundCloud:"soundcloud.com",Bilibili:"bilibili.com",Niconico:"nicovideo.jp",Twitch:"twitch.tv",Reddit:"reddit.com",Pinterest:"pinterest.com",TED:"ted.com",Rumble:"rumble.com",Streamable:"streamable.com",Bandcamp:"bandcamp.com",Mixcloud:"mixcloud.com",Imgur:"imgur.com",
+  Bluesky:"bsky.app","Snapchat Spotlight":"snapchat.com",Likee:"likee.video",Tumblr:"tumblr.com","9GAG":"9gag.com",Coub:"coub.com",Flickr:"flickr.com",Audiomack:"audiomack.com",Newgrounds:"newgrounds.com","Internet Archive":"archive.org",Loom:"loom.com",Wistia:"wistia.com",Medal:"medal.tv",Kick:"kick.com",Odysee:"odysee.com",BitChute:"bitchute.com",ESPNcricinfo:"espncricinfo.com",VK:"vk.com",Odnoklassniki:"ok.ru",Kickstarter:"kickstarter.com"
+};
+const providers = [...$("providers").children];
+let provider = "YouTube";
+for (const b of providers) b.onclick = () => {
+  provider = b.textContent;
+  providers.forEach(p=>p.setAttribute("aria-pressed",String(p===b)));
+  $("results").hidden=true;
+};
+function showSites(){
+  $("site-list").replaceChildren();
+  const query=$("filter").value.trim().toLowerCase();
+  for (const [name,domain] of Object.entries(sites)){
+    if (!(name + " " + domain).toLowerCase().includes(query)) continue;
+    const row=document.createElement("div"), detail=document.createElement("small");
+    row.textContent=name;
+    detail.textContent=domain + (providers.some(b=>b.textContent===name) ? " · Search" : "");
+    row.append(detail);
+    $("site-list").append(row);
+  }
+  if(!$("site-list").childElementCount) $("site-list").textContent="No matching site.";
+}
+$("show-sites").onclick=()=>{$("filter").value="";showSites();$("catalogue").showModal();};
+$("close-sites").onclick=()=>$("catalogue").close();
+$("filter").oninput=showSites;
+async function recent(){
+  try {
+    const list=await api("/recent");
+    $("files").replaceChildren();
+    $("ready").hidden=!list.length;
+    for (const f of list){
+      const row=document.createElement("div"), info=document.createElement("button"), title=document.createElement("strong"), copy=document.createElement("small"), link=document.createElement("a");
+      row.className="recent-row";title.textContent=f.title;
+      const expiry=f.expires_in>3600 ? Math.ceil(f.expires_in/3600)+" hr" : Math.ceil(f.expires_in/60)+" min";
+      copy.textContent=f.ext.toUpperCase()+" · "+size(f.size)+" · "+expiry+" left";
+      link.textContent="Save ↓";link.download="";link.href="/jobs/"+f.id+"/file";
+      link.setAttribute("aria-label","Save "+f.title);
+      info.className="reopen";
+      info.setAttribute("aria-label","Open download options for "+f.title);
+      info.onclick=()=>{ if(!busy && !transfer) watch(f.id); };
+      info.append(title,copy);row.append(info,link);$("files").append(row);
+    }
+  } catch { $("ready").hidden=true; }
+}
+$("refresh").onclick=recent;
+function syncWorkspace(){
+  recent();
+  api("/telegram").then(({name})=>{
+    $("telegram").hidden=!name;
+    if(name) $("telegram").href="https://t.me/"+name;
+  }).catch(()=>{$("telegram").hidden=true;});
+}
+syncWorkspace();
+document.addEventListener("visibilitychange",()=>{if(!document.hidden) syncWorkspace();});
+setInterval(()=>{if(!document.hidden) syncWorkspace();},60000);
     function sessionState(saved) {
       $("session-state").textContent = saved
         ? "Cookies saved on your server and used automatically for future downloads."
@@ -427,7 +596,7 @@
       $("start").disabled = value;
     }
     function artwork(container,item) {
-      container.textContent = "▶";
+      container.textContent = item.formats?.[0]?.photo ? "Photo" : "▶";
       if (item.thumbnail?.startsWith("https://")) {
         const img = new Image();
         img.alt = "";
@@ -453,7 +622,7 @@
       const extra = [];
       for (const f of list) {
         const pixels = Math.min(f.width || Infinity,f.height || Infinity);
-        const quality = f.video ? (pixels === Infinity ? "Video" : pixels+"p") :
+        const quality = f.photo ? "Photo" : f.convert ? "M4A audio" : f.video ? (pixels === Infinity ? "Video" : pixels+"p") :
           (f.bitrate ? Math.round(f.bitrate)+" kbps" : "Audio");
         const label = [quality,f.language,f.fps>=50 && f.fps+" fps",f.range && f.range!=="SDR" && f.range].filter(Boolean).join(" · ");
         const b = document.createElement("button");
@@ -478,11 +647,16 @@
     function selectMode(i) {
       mode = i;
       tabs.forEach((b, j) => b.classList.toggle("active", i === j));
-      const audio = data.formats.filter((f) => !f.video);
+      const audio = data.formats.filter(f=>f.audio && !f.video);
+      if(data.formats[0].photo){
+        fill("track",data.formats);
+        $("kind").textContent="Image file";
+        return update();
+      }
       fill("audio", audio);
       fill(
         "track",
-        data.formats.filter((f) =>
+        i === 1 && !audio.length ? [{id:data.formats.find(f=>f.video && f.audio).id,ext:"m4a",codec:"AAC",convert:true}] : data.formats.filter((f) =>
           i === 1
             ? !f.video
             : i === 2
@@ -501,11 +675,12 @@
       $("technical").textContent = [v,a].filter(Boolean).map(f =>
         [f.width && f.height && f.width+"×"+f.height, f.codec, f.fps && f.fps+" fps", f.range, "#"+f.id].filter(Boolean).join(" · ")
       ).join(" / ");
-      $("details").hidden = !v;
+      $("details").hidden = !v || v.photo || v.direct;
+      $("start").textContent = v?.photo ? "Prepare photo" : "Prepare file";
       $("start").disabled = busy || !v;
       $("summary").textContent = !v
         ? "No tracks available for this option."
-        : (a
+        : mode===1 && v.video ? "M4A · converted from video" : v.photo ? v.ext.toUpperCase() + (v.size?" · "+size(v.size):"") : (a
             ? "MKV · original video and audio"
             : v.ext.toUpperCase() + " · original stream") +
           (v.size && (!a || a.size)
@@ -515,20 +690,28 @@
     tabs.forEach((b, i) => (b.onclick = () => selectMode(i)));
     $("track").onchange = $("audio").onchange = update;
     const modes = [...document.querySelectorAll("#modes button")];
-    let searching = false;
-    function modeInput(useSearch) {
+    let searching = false, photo = false;
+    const labelFind=()=> searching ? "Search →" : photo ? "Find photo →" : "Show formats →";
+    function modeInput(useSearch,usePhoto=false) {
       searching = useSearch;
-      modes.forEach((b,i) => b.classList.toggle("active", i === Number(searching)));
+      photo = usePhoto;
+      $("hint").hidden=!photo;
+      $("sources").hidden=searching;
+      modes.forEach((b,i) => {
+        const active=i===(searching?2:photo?1:0);
+        b.classList.toggle("active",active);
+        b.setAttribute("aria-pressed",String(active));
+      });
       $("site-label").hidden = !searching;
-      $("find").textContent = searching ? "Search →" : "Show formats →";
-      $("url").placeholder = searching ? "Enter a title or artist" : "Paste a media link";
+      $("find").textContent = labelFind();
+      $("url").placeholder = searching ? "Enter a title or artist" : photo ? "Image or page link" : "Paste a media link";
       $("choices").hidden = $("results").hidden = true;
       $("error").textContent = "";
     }
     modes.forEach((b,i) => b.onclick = () => {
-      if (busy || searching === Boolean(i)) return;
-      modeInput(Boolean(i));
-      $("url").value = "";
+      if (busy || b.classList.contains("active")) return;
+      if(searching !== (i===2)) $("url").value="";
+      modeInput(i===2,i===1);
       $("url").focus();
     });
     function pastedLink(text) {
@@ -554,12 +737,14 @@
       }
     };
     $("url").oninput = () => {
+      if (!busy && !transfer && !exportFile) $("job").hidden=true;
       if (searching && pastedLink($("url").value.trim())) modeInput(false);
       $("choices").hidden = $("results").hidden = true;
       $("error").textContent = "";
     };
     $("form").onsubmit = async (e) => {
       e.preventDefault();
+      if(busy) return;
       $("error").textContent = "";
       $("choices").hidden = true;
       lock(true);
@@ -570,8 +755,8 @@
         const input = pastedLink(raw) || raw;
         $("results").hidden = true;
         if (!/^https?:\/\//i.test(input)) {
-          if (!searching) throw Error("Paste a supported link or tap Keyword search.");
-          const list = await api("/search?site="+encodeURIComponent($("provider").value)+"&q="+encodeURIComponent(input));
+          if (!searching) throw Error("Paste a supported link or tap Search.");
+          const list = await api("/search?site="+encodeURIComponent(provider)+"&q="+encodeURIComponent(input));
           $("results").replaceChildren();
           $("results").hidden = false;
           if (!list.length) $("results").textContent = "No playable results. Try another search or paste the link.";
@@ -595,15 +780,19 @@
           }
           return;
         }
-        data = await api("/inspect", "POST", { url: input });
+        data = await api("/inspect", "POST", { url: input, photo });
         artwork($("cover"),data);
         $("title").textContent = data.title;
         $("channel").textContent = data.channel || "";
         $("choices").hidden = false;
-        const audio = data.formats.some(f => !f.video);
-        const available = [data.formats.some(f => f.video && (f.audio || audio)), audio, data.formats.some(f => f.video && !f.audio)];
+        const image=!!data.formats[0].photo;
+        $("cover").classList.toggle("photo",image);
+        document.querySelector("#choices nav").hidden=image;
+        tabs[0].textContent=data.formats[0].direct ? "Original" : "Video + sound";
+        const audio = data.formats.some(f => f.audio && !f.video);
+        const available = [data.formats.some(f => f.video && (f.audio || audio)), data.formats.some(f=>f.audio), data.formats.some(f => f.video && !f.audio)];
         tabs.forEach((tab,i)=>tab.disabled = !available[i]);
-        selectMode(available.indexOf(true));
+        selectMode(image?0:available.indexOf(true));
         $("choices").scrollIntoView({behavior:"smooth",block:"nearest"});
       } catch (e) {
         $("error").textContent = e.message;
@@ -611,8 +800,8 @@
       } finally {
         lock(false);
         $("url").readOnly = false;
-        $("find").textContent = searching ? "Search →" : "Show formats →";
-        if (data) update();
+        $("find").textContent = labelFind();
+        if (data && !$("choices").hidden) update();
       }
     };
     $("start").onclick = async () => {
@@ -622,6 +811,7 @@
         const j = await api("/jobs", "POST", {
           scan: data.scan,
           primary: $("track").value,
+          extract_audio: mode===1 && data.formats.some(f=>f.id===$("track").value && f.video),
           audio: $("pair").hidden ? "" : $("audio").value,
         });
         localStorage.setItem("job", j.id);
@@ -763,6 +953,7 @@
         }
         $("fast").hidden = !ready || !navigator.storage?.getDirectory || typeof FileSystemFileHandle === "undefined" || !FileSystemFileHandle.prototype.createWritable;
         $("fast").dataset.bytes = j.size;
+        if(ready) recent();
         $("save").hidden = !ready;
         $("save").href = "/jobs/" + id + "/file";
         if (!ready) {
@@ -789,6 +980,6 @@
       }
     };
     const last = localStorage.getItem("job");
-    if (/^[a-f0-9]{32}$/.test(last)) watch(last);
+    if (/^[a-f0-9]{32}$/.test(last)) api("/jobs/"+last).then(j=>{if(!["Ready","Failed"].includes(j.state) && !busy) watch(last);}).catch(()=>localStorage.removeItem("job"));
   </script>
 </html>

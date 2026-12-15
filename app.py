@@ -1,7 +1,6 @@
 import asyncio
-import http.client
 import html
-from urllib.parse import urljoin
+import http.client
 import json
 import os
 import re
@@ -11,18 +10,20 @@ import subprocess
 import tempfile
 import time
 from contextlib import asynccontextmanager, contextmanager
-from pathlib import Path
 from http.cookiejar import Cookie
-from urllib.parse import parse_qs, urlsplit, quote
+from pathlib import Path
+from urllib.parse import parse_qs, quote, urljoin, urlsplit
 
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, Response
 from fastapi.security import HTTPBasic
 from pydantic import BaseModel, Field
 from starlette.background import BackgroundTask
-from yt_dlp.cookies import YoutubeDLCookieJar
 from yt_dlp import YoutubeDL
+from yt_dlp.cookies import YoutubeDLCookieJar
 from yt_dlp.utils import DownloadError, sanitize_filename
+
+import media
 
 password = os.environ["AIRTUBE_PASSWORD"].encode()
 if len(password) < 8:
@@ -204,6 +205,22 @@ async def session_status():
     return {"configured": (root / "youtube-cookies.txt").is_file()}
 
 
+class BotName(BaseModel):
+    name: str = Field(pattern=r"^[a-zA-Z0-9_]{2,29}[bB][oO][tT]$")
+
+
+@app.post("/telegram")
+async def heartbeat(bot: BotName):
+    app.state.bot = (bot.name, time.monotonic())
+    return {"ok": True}
+
+
+@app.get("/telegram")
+async def bot_status():
+    name, seen = getattr(app.state, "bot", (None, 0))
+    return {"name": name if time.monotonic() - seen < 150 else None}
+
+
 @app.put("/session")
 async def upload_session(request: Request):
     if request.headers.get("content-type", "").split(";")[0] != "text/plain":
@@ -266,8 +283,14 @@ def formats(info):
         fid = f.get("format_id", "")
         if f.get("has_drm") or not re.fullmatch(r"[A-Za-z0-9_-]+", fid):
             continue
-        video = f.get("vcodec") != "none" and bool(f.get("vcodec") or f.get("height") or f.get("ext") in ("mp4", "webm", "mov"))
-        audio = f.get("acodec") != "none" and bool(f.get("acodec") or video or f.get("ext") in ("mp3","m4a","ogg","wav","flac","opus"))
+        video = f.get("vcodec") != "none" and bool(
+            f.get("vcodec") or f.get("height") or f.get("ext") in ("mp4", "webm", "mov")
+        )
+        audio = f.get("acodec") != "none" and bool(
+            f.get("acodec")
+            or video
+            or f.get("ext") in ("mp3", "m4a", "ogg", "wav", "flac", "opus")
+        )
         if not (video or audio):
             continue
         rows.append(
@@ -291,13 +314,14 @@ def formats(info):
 
 class Link(BaseModel):
     url: str = Field(max_length=2048)
+    photo: bool = False
 
 
 class Choice(BaseModel):
     scan: str
     primary: str
     audio: str = ""
-
+    extract_audio: bool = False
 
 
 SITES = {
@@ -322,9 +346,33 @@ SITES = {
     "bandcamp.com": r"/track/[\w-]+/?",
     "mixcloud.com": r"/[\w-]+/[\w-]+/?",
     "imgur.com": r"/[\w-]+/?",
+    "bsky.app": r"/profile/[\w.:%-]+/post/\w+/?",
+    "snapchat.com": r"/spotlight/\w+/?",
+    "likee.video": r"/(?:@?[\w.-]+/video/|v/)\w+/?",
+    "tumblr.com": r"/(?:post|video|[\w-]+)/\d+(?:/[\w-]+)?/?",
+    "9gag.com": r"/gag/[\w-]+/?",
+    "coub.com": r"/(?:view|embed)/[a-z0-9]+/?",
+    "flickr.com": r"/photos/[\w@-]+/\d+(?:/in/[\w-]+)?/?",
+    "audiomack.com": r"/(?:[\w-]+/song/|song/[\w-]+/)[\w-]+/?",
+    "newgrounds.com": r"/(?:audio/listen|portal/view)/\d+/?",
+    "archive.org": r"/(?:details|embed)/[\w.-]+/?",
+    "loom.com": r"/(?:share|embed)/[a-f0-9]{32}/?",
+    "wistia.com": r"/(?:embed/)?(?:iframe|medias)/[a-z0-9]{10}/?",
+    "medal.tv": r"/games/[\w-]+/clips/[\w-]+/?",
+    "kick.com": r"/[\w-]+/(?:clips/clip_[\w-]+|videos/[\da-f-]{36})/?",
+    "odysee.com": r"/(?:@[\w.-]+(?::[a-f0-9]+)?/)?[\w.%~-]+:[a-f0-9]+/?",
+    "bitchute.com": r"/(?:video|embed)/[\w-]+/?",
+    "espncricinfo.com": r"/(?:cricket-)?videos?/[\w-]+-\d+/?",
+    "vk.com": r"/(?:video|clip)-?\d+_\d+/?",
+    "ok.ru": r"/video/\d+/?",
+    "kickstarter.com": r"/projects/[\w-]+/[\w-]+(?:/description)?/?",
 }
-SEARCH = {"YouTube": "ytsearch", "SoundCloud": "scsearch",
-          "Bilibili": "bilisearch", "Niconico": "nicosearch"}
+SEARCH = {
+    "YouTube": "ytsearch",
+    "SoundCloud": "scsearch",
+    "Bilibili": "bilisearch",
+    "Niconico": "nicosearch",
+}
 YT = "https://www.youtube.com/watch?v="
 
 
@@ -336,19 +384,32 @@ def media_url(link):
     try:
         parts = urlsplit(link.strip())
         host = parts.hostname or ""
-        if (parts.scheme in ("https", "http") and parts.netloc.lower() == host
-                and re.fullmatch(r"[a-z0-9.-]+", host) and "\\" not in link):
+        if (
+            parts.scheme in ("https", "http")
+            and parts.netloc.lower() == host
+            and re.fullmatch(r"[a-z0-9.-]+", host)
+            and "\\" not in link
+        ):
             for domain, pattern in SITES.items():
-                if (host == domain or host.endswith("." + domain)) and re.fullmatch(pattern, parts.path):
+                if (host == domain or host.endswith("." + domain)) and re.fullmatch(
+                    pattern, parts.path
+                ):
                     return parts._replace(scheme="https", fragment="").geturl()
     except ValueError:
         pass
-    raise HTTPException(422, "Paste a supported video or track link.")
+    raise HTTPException(
+        422,
+        "Paste a supported video, track or direct media link. For a page image, choose Photo.",
+    )
 
 
 def preview(info):
     images = [info.get("thumbnail")]
-    images.extend(t.get("url") for t in reversed(info.get("thumbnails") or []) if isinstance(t, dict))
+    images.extend(
+        t.get("url")
+        for t in reversed(info.get("thumbnails") or [])
+        if isinstance(t, dict)
+    )
     for image in images:
         if isinstance(image, str) and image.startswith("https://"):
             return image
@@ -372,8 +433,15 @@ def search_media(site, query):
                 link = media_url(link)
             except HTTPException:
                 continue
-            results.append(dict(url=link, thumbnail=preview(entry), duration=entry.get("duration"), title=entry.get("title") or link,
-                                creator=entry.get("uploader") or entry.get("channel") or ""))
+            results.append(
+                dict(
+                    url=link,
+                    thumbnail=preview(entry),
+                    duration=entry.get("duration"),
+                    title=entry.get("title") or link,
+                    creator=entry.get("uploader") or entry.get("channel") or "",
+                )
+            )
         return results
 
 
@@ -389,9 +457,14 @@ async def search(site: str, q: str):
         except DownloadError:
             raise HTTPException(422, "Search unavailable. Try a direct link.") from None
 
+
 def resolve_link(link):
     parts = urlsplit(link)
-    if parts.hostname not in ("instagram.com", "www.instagram.com", "m.instagram.com") or not parts.path.startswith("/share/"):
+    if parts.hostname not in (
+        "instagram.com",
+        "www.instagram.com",
+        "m.instagram.com",
+    ) or not parts.path.startswith("/share/"):
         return media_url(link)
     host = "www.instagram.com"
     for _ in range(4):
@@ -399,18 +472,29 @@ def resolve_link(link):
             break
         connection = http.client.HTTPSConnection(host, timeout=8)
         try:
-            connection.request("GET", parts.path + ("?" + parts.query if parts.query else ""),
-                               headers={"User-Agent": "Mozilla/5.0", "Accept": "text/html"})
+            connection.request(
+                "GET",
+                parts.path + ("?" + parts.query if parts.query else ""),
+                headers={"User-Agent": "Mozilla/5.0", "Accept": "text/html"},
+            )
             response = connection.getresponse()
             target = response.getheader("Location")
             if not target and response.status == 200:
                 page = html.unescape(response.read(512000).decode("utf8", "ignore"))
-                match = re.search(r'<(?:link|meta)\b[^>]*(?:canonical|og:url)["\'][^>]*(?:href|content)=["\']([^"\']+)', page, re.I)
+                match = re.search(
+                    r'<(?:link|meta)\b[^>]*(?:canonical|og:url)["\'][^>]*(?:href|content)=["\']([^"\']+)',
+                    page,
+                    re.IGNORECASE,
+                )
                 target = match.group(1) if match else None
             if not target:
                 break
             parts = urlsplit(urljoin("https://" + host + parts.path, target))
-            if parts.netloc not in ("instagram.com", "www.instagram.com", "m.instagram.com"):
+            if parts.netloc not in (
+                "instagram.com",
+                "www.instagram.com",
+                "m.instagram.com",
+            ):
                 break
             if re.fullmatch(SITES["instagram.com"], parts.path):
                 return "https://" + host + parts.path
@@ -418,7 +502,10 @@ def resolve_link(link):
             break
         finally:
             connection.close()
-    raise HTTPException(422, "Instagram could not open this share link. Open it in your browser and copy the full /reel/ or /p/ address.")
+    raise HTTPException(
+        422,
+        "Instagram could not open this share link. Open it in your browser and copy the full /reel/ or /p/ address.",
+    )
 
 
 def inspect_video(url):
@@ -426,10 +513,18 @@ def inspect_video(url):
         return client.extract_info(url, download=False)
 
 
+def listed_host(host):
+    return any(
+        host == domain or host.endswith("." + domain)
+        for domain in (*SITES, "youtube.com", "youtu.be")
+    )
+
+
 @app.post("/inspect")
 async def inspect(link: Link):
     try:
-        urlsplit(link.url)
+        url = link.url.strip()
+        host = urlsplit(url).hostname or ""
     except ValueError:
         raise HTTPException(422, "Invalid link.") from None
     if worker.locked():
@@ -438,13 +533,32 @@ async def inspect(link: Link):
         )
     async with worker:
         try:
-            url = await asyncio.to_thread(resolve_link, link.url)
-            info = await asyncio.to_thread(inspect_video, url)
+            direct = link.photo or media.direct_link(url) or not listed_host(host)
+            if direct:
+                info = await asyncio.to_thread(media.inspect_file, url, link.photo)
+                url = info["url"]
+            else:
+                url = await asyncio.to_thread(resolve_link, url)
+                info = await asyncio.to_thread(inspect_video, url)
+        except media.MediaError as exc:
+            raise HTTPException(422, str(exc)) from None
+        except (OSError, ValueError, http.client.HTTPException):
+            raise HTTPException(
+                422,
+                "Could not read that public link. Check its address and availability.",
+            ) from None
         except DownloadError as exc:
-            raise HTTPException(422, download_error(exc) if url.startswith(YT) else "This site could not provide the media. Try a public single-video link.") from None
+            raise HTTPException(
+                422,
+                download_error(exc)
+                if url.startswith(YT)
+                else "This site could not provide the media. Try a public single-video link.",
+            ) from None
         if not info or "entries" in info:
-            raise HTTPException(422, "Use a single video or track. Collections are unsupported.")
-        rows = formats(info)
+            raise HTTPException(
+                422, "Use a single video or track. Collections are unsupported."
+            )
+        rows = info["rows"] if direct else formats(info)
         if info.get("is_live") or not rows:
             raise HTTPException(422, "No supported on-demand formats found.")
         token = secrets.token_hex(16)
@@ -453,9 +567,17 @@ async def inspect(link: Link):
             url=url,
             title=title,
             rows={r["id"]: r for r in rows},
+            mime=info["mime"] if direct else None,
             expires=time.monotonic() + 1800,
         )
-        return dict(scan=token, title=title, channel=info.get("channel") or info.get("uploader"), formats=rows, thumbnail=preview(info), duration=info.get("duration"))
+        return dict(
+            scan=token,
+            title=title,
+            channel=info.get("channel") or info.get("uploader"),
+            formats=rows,
+            thumbnail=preview(info),
+            duration=info.get("duration"),
+        )
 
 
 def check_space(size=0):
@@ -481,6 +603,51 @@ def download(job, url, selector, expected):
         job.update(state="Processing", percent=None)
 
     directory = job["directory"]
+    if job.get("mime"):
+        output = media.save(url, directory, job["mime"], progress)
+        if job["mime"].startswith("image/"):
+            return output
+    else:
+        output = download_streams(directory, url, selector, progress, post)
+    if job.get("extract_audio"):
+        post({})
+        audio = directory / "converted.m4a"
+        subprocess.run(
+            [
+                "ffmpeg",
+                "-nostdin",
+                "-v",
+                "error",
+                *SAFE_INPUT,
+                "-i",
+                str(output),
+                "-map",
+                "0:a:0",
+                "-vn",
+                "-c:a",
+                "aac",
+                "-b:a",
+                "192k",
+                str(audio),
+            ],
+            check=True,
+            timeout=1800,
+        )
+        output.unlink()
+        output = audio.rename(directory / "media.m4a")
+    check_tracks(output, expected)
+    return output
+
+
+SAFE_INPUT = [
+    "-protocol_whitelist",
+    "file",
+    "-format_whitelist",
+    "mov,matroska,webm,mp3,aac,ogg,flac,wav,mpegts,avi,asf,flv,mpeg",
+]
+
+
+def download_streams(directory, url, selector, progress, post):
     config = dict(
         options,
         format=selector,
@@ -494,10 +661,14 @@ def download(job, url, selector, expected):
     files = list(directory.glob("media.*"))
     if len(files) != 1 or files[0].suffix == ".part":
         raise ValueError("Incomplete output. Try a different format.")
-    output = files[0]
+    return files[0]
+
+
+def check_tracks(output, expected):
     probe = subprocess.check_output(
         [
             "ffprobe",
+            *SAFE_INPUT,
             "-v",
             "error",
             "-show_entries",
@@ -512,7 +683,6 @@ def download(job, url, selector, expected):
         {s.get("codec_type") for s in json.loads(probe)["streams"]}
     ):
         raise ValueError("The file is missing a requested track.")
-    return output
 
 
 async def run(job, url, selector, expected):
@@ -522,14 +692,22 @@ async def run(job, url, selector, expected):
             if job["cancel"]:
                 raise ValueError("Cancelled")
             job.update(
-                state="Ready", file=output, size=output.stat().st_size, percent=100
+                state="Ready",
+                file=output,
+                ext=output.suffix[1:],
+                size=output.stat().st_size,
+                percent=100,
             )
     except Exception as exc:
         shutil.rmtree(job["directory"], ignore_errors=True)
         message = (
             str(exc)
-            if type(exc) is ValueError
-            else (download_error(exc) if url.startswith(YT) else "Source download failed. Refresh formats.")
+            if type(exc) in (ValueError, media.MediaError)
+            else (
+                download_error(exc)
+                if url.startswith(YT)
+                else "Source download failed. Refresh formats."
+            )
             if isinstance(exc, DownloadError)
             else "Download failed. Check server access and disk space, then refresh formats."
         )
@@ -545,8 +723,19 @@ async def start(choice: Choice):
         raise HTTPException(410, "Refresh formats to continue.")
     first = scan["rows"].get(choice.primary)
     second = scan["rows"].get(choice.audio)
-    if not first or (
-        choice.audio and (first["audio"] or not second or second["video"])
+    if (
+        not first
+        or (choice.extract_audio and not (first["video"] and first["audio"]))
+        or (
+            choice.audio
+            and (
+                not first["video"]
+                or first["audio"]
+                or not second
+                or second["video"]
+                or not second["audio"]
+            )
+        )
     ):
         raise HTTPException(422, "Invalid track selection.")
     if worker.locked() or any("expires" not in j for j in jobs.values()):
@@ -557,10 +746,16 @@ async def start(choice: Choice):
         raise HTTPException(409, str(exc))
     selector = first["id"] + ("+" + second["id"] if second else "")
     expected = {k for k in ("video", "audio") if first[k] or (second and second[k])}
+    if choice.extract_audio:
+        expected = {"audio"}
+    elif scan.get("mime") and first["video"]:
+        expected = {"video"}  # A direct video file can be silent.
     key = secrets.token_hex(16)
     job = jobs[key] = dict(
         state="Starting",
         title=scan["title"],
+        mime=scan.get("mime"),
+        extract_audio=choice.extract_audio,
         cancel=False,
         readers=0,
         directory=Path(tempfile.mkdtemp(prefix="airtube-job-", dir=root)),
@@ -580,9 +775,34 @@ async def status(key: str):
     job = lookup(key)
     return {
         k: job[k]
-        for k in ("state", "title", "percent", "track", "transferred", "size", "error")
+        for k in (
+            "state",
+            "title",
+            "percent",
+            "track",
+            "transferred",
+            "size",
+            "error",
+            "ext",
+        )
         if k in job
     }
+
+
+@app.get("/recent")
+async def recent():
+    now = time.monotonic()
+    return [
+        dict(
+            id=key,
+            title=job["title"],
+            size=job["size"],
+            ext=job["ext"],
+            expires_in=int(job["expires"] - now),
+        )
+        for key, job in reversed(jobs.items())
+        if job["state"] == "Ready" and job.get("expires", 0) > now
+    ][:12]
 
 
 @app.delete("/jobs/{key}")

@@ -12,5 +12,19 @@ services:
       CACHE_DIR: /home/node/downloads
     mem_limit: 2g
     pids_limit: 128
+  telegram:
+    profiles: ["telegram"]
+    build: .
+    command: ["python", "bot.py"]
+    depends_on: [airtube]
+    restart: unless-stopped
+    init: true
+    env_file:
+      - path: .telegram.env
+        required: false
+    environment:
+      AIRTUBE_PASSWORD: ${AIRTUBE_PASSWORD:?Set AIRTUBE_PASSWORD in .env}
+    mem_limit: 256m
+    pids_limit: 32
 volumes:
   cache:

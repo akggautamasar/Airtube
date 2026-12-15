@@ -72,6 +72,7 @@ class TestAirtube(unittest.TestCase):
             with (
                 patch.object(app, "root", app.Path(tmp)),
                 patch.object(app.YoutubeDL, "extract_info", fixture),
+                patch.object(app.media, "public_addresses", return_value=[]),
                 TestClient(app.app) as c,
             ):
                 self.assertEqual(c.get("/").status_code, 401)
