@@ -346,6 +346,15 @@ def media_url(link):
     raise HTTPException(422, "Paste a supported video or track link.")
 
 
+def preview(info):
+    images = [info.get("thumbnail")]
+    images.extend(t.get("url") for t in reversed(info.get("thumbnails") or []) if isinstance(t, dict))
+    for image in images:
+        if isinstance(image, str) and image.startswith("https://"):
+            return image
+    return None
+
+
 def search_media(site, query):
     config = dict(options, extract_flat=True, playlistend=8, ignoreerrors=True)
     with youtube_client(config, site == "YouTube") as client:
@@ -363,7 +372,7 @@ def search_media(site, query):
                 link = media_url(link)
             except HTTPException:
                 continue
-            results.append(dict(url=link, title=entry.get("title") or link,
+            results.append(dict(url=link, thumbnail=preview(entry), duration=entry.get("duration"), title=entry.get("title") or link,
                                 creator=entry.get("uploader") or entry.get("channel") or ""))
         return results
 
@@ -446,7 +455,7 @@ async def inspect(link: Link):
             rows={r["id"]: r for r in rows},
             expires=time.monotonic() + 1800,
         )
-        return dict(scan=token, title=title, channel=info.get("channel"), formats=rows)
+        return dict(scan=token, title=title, channel=info.get("channel") or info.get("uploader"), formats=rows, thumbnail=preview(info), duration=info.get("duration"))
 
 
 def check_space(size=0):
