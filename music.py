@@ -17,7 +17,10 @@ from pydantic import BaseModel, Field
 
 import media
 
+AIRSONGS = "https://airsongsapi.vercel.app"
 SAAVN = "https://jiosaavn-ap-it.vercel.app"
+JAMENDO_API = "https://api.jamendo.com/v3.0/tracks/"
+JAMENDO_TRACK = "https://www.jamendo.com/track/"
 SONG = SAAVN + "/song?id="
 SOURCES = (
     "All",
@@ -27,6 +30,7 @@ SOURCES = (
     "SoundCloud",
     "Bilibili",
     "Niconico",
+    "Jamendo",
 )
 MIX = ("YouTube", "JioSaavn", "SoundCloud")
 
@@ -117,20 +121,56 @@ def cdn(url):
         return url
 
 
+def json_response(url, params, timeout=4):
+    """Bound JSON from fixed provider endpoints; never follow arbitrary redirects."""
+    with httpx.stream(
+        "GET", url, params=params, timeout=timeout, trust_env=False,
+        follow_redirects=False, headers={"Accept": "application/json"},
+    ) as res:
+        res.raise_for_status()
+        body = bytearray()
+        for chunk in res.iter_bytes():
+            body.extend(chunk)
+            if len(body) > 1_000_000:
+                raise ValueError("Provider response too large")
+        return json.loads(body)
+
+
+def airsongs(path, params):
+    """Adapt the array response used by the existing AirSongs website and bot."""
+    if path == "/search":
+        data = json_response(AIRSONGS + "/result/", {
+            "query": params["query"], "page": 1, "limit": 32,
+        }, timeout=3)
+        if not isinstance(data, list):
+            raise ValueError("Unexpected AirSongs search response")
+        rows = [
+            dict(row, title=row.get("song") or row.get("title"),
+                 more_info={"singers": row.get("primary_artists")})
+            for row in data if isinstance(row, dict)
+        ]
+        return {"status": True, "results": rows}
+    if path == "/song":
+        data = json_response(AIRSONGS + "/song/", {"query": params["id"]}, timeout=3)
+        if isinstance(data, list):
+            for row in data:
+                if isinstance(row, dict) and row.get("id") == params["id"]:
+                    return dict(row, status=True)
+    raise ValueError("Unexpected AirSongs song response")
+
+
 def api(path, **params):
+    # Prefer the deployment used by AirSongs; keep legacy IDs and fallback intact.
     try:
-        with httpx.stream(
-            "GET", SAAVN + path, params=params, timeout=6, trust_env=False
-        ) as res:
-            res.raise_for_status()
-            body = bytearray()
-            for chunk in res.iter_bytes():
-                body.extend(chunk)
-                if len(body) > 1_000_000:
-                    raise ValueError
-            data = json.loads(body)
-            if isinstance(data, dict) and data.get("status") is True:
-                return data
+        data = airsongs(path, params)
+        if path == "/search" or (cdn(data.get("media_url")) or isinstance(data.get("media_urls"), dict)):
+            return data
+    except (httpx.HTTPError, ValueError):
+        pass
+    try:
+        data = json_response(SAAVN + path, params)
+        if isinstance(data, dict) and data.get("status") is True:
+            return data
     except (httpx.HTTPError, ValueError):
         pass
     raise media.MediaError("JioSaavn is unavailable. Try another source.")
@@ -189,7 +229,8 @@ def resolve_song(key):
     data = api("/song", id=key)
     if data.get("id") != key:
         raise media.MediaError("The song could not be verified.")
-    links = data.get("media_urls") or {}
+    links = data.get("media_urls")
+    links = links if isinstance(links, dict) else {}
     variants = [(n, cdn(links.get(f"{n}_KBPS"))) for n in (320, 160, 96, 64, 48)]
     variants.append((None, cdn(data.get("media_url"))))
     available = {}
@@ -225,7 +266,6 @@ def resolve_song(key):
 
 def save_song(variants, directory, progress):
     """Some CDN hosts label AAC in an MP4 container as video/mp4 or binary."""
-    output = directory / "media.m4a"
     limit = 150_000_000
     for url in variants:
         try:
@@ -235,7 +275,13 @@ def save_song(variants, directory, progress):
                     continue
                 deadline = time.monotonic() + 180
                 block = res.read(65536)
-                if block[4:8] != b"ftyp":
+                if block[4:8] == b"ftyp":
+                    output = directory / "media.m4a"
+                elif block.startswith(b"ID3") or (
+                    len(block) >= 2 and block[0] == 255 and block[1] & 224 == 224
+                ):
+                    output = directory / "media.mp3"
+                else:
                     continue
                 with output.open("wb") as stream:
                     while block:
@@ -255,9 +301,76 @@ def save_song(variants, directory, progress):
                         block = res.read(256 * 1024)
                     if size is None or stream.tell() == size:
                         return output
+                output.unlink(missing_ok=True)
         except (media.MediaError, OSError, http.client.HTTPException):
             continue
     raise media.MediaError("JioSaavn audio unavailable. Choose another source.")
+
+
+def jamendo_id(url):
+    if url.startswith(JAMENDO_TRACK):
+        key = url[len(JAMENDO_TRACK):]
+        if re.fullmatch(r"[0-9]{1,16}", key):
+            return key
+
+
+def jamendo_rows(**params):
+    client_id = os.getenv("JAMENDO_CLIENT_ID", "").strip()
+    if not client_id:
+        raise media.MediaError("Jamendo requires JAMENDO_CLIENT_ID on the server.")
+    try:
+        data = json_response(JAMENDO_API, dict(
+            params, client_id=client_id, format="json", type="single albumtrack",
+            audiodlformat="mp32", imagesize=500,
+        ))
+        if data.get("headers", {}).get("status") == "success" and isinstance(data.get("results"), list):
+            return data["results"]
+    except (httpx.HTTPError, ValueError, AttributeError):
+        pass
+    raise media.MediaError("Jamendo is unavailable. Try another source.")
+
+
+def jamendo_download(row):
+    # Respect artist download permissions and only accept Jamendo's own HTTPS URLs.
+    url = row.get("audiodownload")
+    if row.get("audiodownload_allowed") is True and isinstance(url, str) and re.fullmatch(
+        r"https://(?:[a-z0-9-]+\.)*jamendo\.com/[^\\\s]+", url
+    ):
+        return url
+
+
+def jamendo_search(query):
+    tracks = []
+    for row in jamendo_rows(search=query, limit=40):
+        if not isinstance(row, dict) or not jamendo_download(row):
+            continue
+        url = JAMENDO_TRACK + str(row.get("id", ""))
+        if not jamendo_id(url) or not isinstance(row.get("name"), str):
+            continue
+        image = row.get("image")
+        tracks.append(dict(
+            url=url, title=row["name"], creator=row.get("artist_name") or "",
+            duration=duration(row.get("duration")),
+            thumbnail=image if isinstance(image, str) and image.startswith("https://usercontent.jamendo.com") else None,
+        ))
+    return tracks
+
+
+def resolve_jamendo(key):
+    for row in jamendo_rows(id=key, limit=1):
+        if not isinstance(row, dict) or str(row.get("id")) != key:
+            continue
+        url = jamendo_download(row)
+        if not url:
+            break
+        result = media.inspect_file(url, page=False)
+        if not result["mime"].startswith("audio/"):
+            break
+        result.update(title=str(row.get("name") or key)[:200],
+                      channel=str(row.get("artist_name") or "")[:180],
+                      duration=duration(row.get("duration")))
+        return result
+    raise media.MediaError("This Jamendo track is not available for download.")
 
 
 class Search:
@@ -274,6 +387,7 @@ class Search:
             raw = (
                 saavn_search(query)
                 if provider == "JioSaavn"
+                else jamendo_search(query) if provider == "Jamendo"
                 else extract(provider, query, 16)
             )
             rows = []
@@ -312,6 +426,8 @@ class Search:
             if time.monotonic() - cached[0] < ttl:
                 return cached[1]
         providers = MIX if source == "All" else (source,)
+        if source == "All" and os.getenv("JAMENDO_CLIENT_ID", "").strip():
+            providers += ("Jamendo",)
 
         async def fetch(provider):
             try:

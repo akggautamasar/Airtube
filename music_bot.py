@@ -40,6 +40,7 @@ def label(track, position):
         "SoundCloud": "SC",
         "Bilibili": "Bili",
         "Niconico": "Nico",
+        "Jamendo": "Jam",
     }.get(track.get("source"), "")
     return f"{position}. {tag} · {length}{name}{artist}"[:70]
 
@@ -112,7 +113,7 @@ class MusicBot:
                 back,
             ]
         elif tab == "sources":
-            text = "Search source\n\nAll mixes JioSaavn, YouTube and SoundCloud. Select any individual source to search it alone."
+            text = "Search source\n\nAll mixes JioSaavn, YouTube and SoundCloud, plus Jamendo when configured. Select any individual source to search it alone."
             buttons = [
                 button(("✓ " if source == prefs.source else "") + source, f"source:{i}")
                 for i, source in enumerate(SOURCES)

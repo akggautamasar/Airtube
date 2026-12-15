@@ -238,7 +238,7 @@ async def library():
 
 
 def track_url(url):
-    return url if music.song_id(url) else media_url(url)
+    return url if music.song_id(url) or music.jamendo_id(url) else media_url(url)
 
 
 @app.post("/music/library")
@@ -603,6 +603,10 @@ async def inspect(link: Link):
             direct = link.photo or media.direct_link(url) or not listed_host(host)
             if not link.photo and (song := music.song_id(url)):
                 info = await asyncio.to_thread(music.resolve_song, song)
+            elif not link.photo and (track := music.jamendo_id(url)):
+                info = await asyncio.to_thread(music.resolve_jamendo, track)
+                url = info["url"]
+                direct = True
             elif direct:
                 info = await asyncio.to_thread(media.inspect_file, url, link.photo)
                 url = info["url"]
