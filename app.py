@@ -22,8 +22,8 @@ from yt_dlp import YoutubeDL
 from yt_dlp.utils import DownloadError, sanitize_filename
 
 password = os.environ["AIRTUBE_PASSWORD"].encode()
-if len(password) < 12:
-    raise RuntimeError("Set a password of at least 12 characters")
+if len(password) < 8:
+    raise RuntimeError("Set a password of at least 8 characters")
 root = Path(os.environ.get("CACHE_DIR", "/tmp/airtube-cache"))
 jobs, scans = {}, {}
 worker = asyncio.Lock()
