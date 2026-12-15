@@ -10,6 +10,7 @@ services:
     environment:
       AIRTUBE_PASSWORD: ${AIRTUBE_PASSWORD:?Set AIRTUBE_PASSWORD in .env}
       CACHE_DIR: /home/node/downloads
+      JAMENDO_CLIENT_ID: ${JAMENDO_CLIENT_ID:-}
     mem_limit: 2g
     pids_limit: 128
   telegram:

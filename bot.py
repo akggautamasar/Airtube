@@ -95,6 +95,7 @@ def source_label(url):
         ("twitter.com", "X"),
         ("soundcloud.com", "SoundCloud"),
         ("jiosaavn-ap-it.vercel.app", "JioSaavn"),
+        ("jamendo.com", "Jamendo"),
     ):
         if host == domain or host.endswith("." + domain):
             return "#" + name
