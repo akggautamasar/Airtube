@@ -259,6 +259,7 @@
         <span aria-live="polite" id="state"></span
         ><button id="cancel">Cancel</button
         ><a hidden id="save" class="primary" download>Download ↓</a>
+        <button hidden id="fast">Fast download</button><button hidden id="stop-fast">Stop transfer</button><a hidden id="export" download>Save to Downloads</a><button hidden id="discard">Clear temporary copy</button><small id="fast-state" role="status"></small>
       </div>
     </section>
     <section>
@@ -479,11 +480,112 @@
         if (e.message.includes("verification")) $("session-panel").open = true;
       }
     };
+    let transfer, exportFile;
+    async function downloadParts(url, total, writer, signal, report) {
+      const chunk = 2 * 1024 * 1024;
+      let next = 0, saved = 0;
+      async function worker() {
+        while (!signal.aborted && next < total) {
+          const start = next;
+          next += chunk;
+          const end = Math.min(start + chunk, total) - 1;
+          let bytes;
+          for (let attempt = 1; attempt <= 3; attempt++) {
+            const part = new AbortController();
+            const abort = () => part.abort();
+            signal.addEventListener("abort", abort, {once:true});
+            const timer = setTimeout(abort, 90000);
+            try {
+              const r = await fetch(url, {headers:{Range:`bytes=${start}-${end}`}, signal:part.signal, cache:"no-store"});
+              if (r.status !== 206 || r.headers.get("Content-Range") !== `bytes ${start}-${end}/${total}`) {
+                await r.body?.cancel();
+                throw Error("Server did not return the requested file range.");
+              }
+              bytes = await r.arrayBuffer();
+              if (bytes.byteLength !== end-start+1) throw Error("Incomplete part.");
+              break;
+            } catch (error) {
+              if (signal.aborted || attempt === 3) throw error;
+            } finally {
+              clearTimeout(timer);
+              signal.removeEventListener("abort", abort);
+            }
+          }
+          signal.throwIfAborted();
+          await writer.write({type:"write", position:start, data:bytes});
+          saved += bytes.byteLength;
+          report(saved);
+        }
+      }
+      await Promise.all(Array.from({length:4}, worker));
+      signal.throwIfAborted();
+    }
+    async function discardExport() {
+      if (!exportFile) return;
+      URL.revokeObjectURL(exportFile.url);
+      await exportFile.dir.removeEntry(exportFile.key).catch(()=>{});
+      exportFile = null;
+      $("export").hidden = $("discard").hidden = true;
+    }
+    $("discard").onclick = discardExport;
+    $("stop-fast").onclick = () => transfer?.abort();
+    $("fast").onclick = async () => {
+      if (transfer) return;
+      transfer = new AbortController();
+      const url = $("save").href;
+      const total = Number($("fast").dataset.bytes);
+      let writer, dir, key;
+      $("fast").disabled = true;
+      $("stop-fast").hidden = false;
+      try {
+        await discardExport();
+        if (!Number.isSafeInteger(total) || total < 1) throw Error("File size unavailable.");
+        const head = await fetch(url, {method:"HEAD", signal:transfer.signal});
+        if (!head.ok) throw Error("File unavailable. Prepare it again.");
+        const disposition = head.headers.get("Content-Disposition") || "";
+        const encoded = /filename\*=UTF-8''([^;]+)/i.exec(disposition);
+        const plain = /filename="([^"]+)"/i.exec(disposition);
+        const name = encoded ? decodeURIComponent(encoded[1]) : plain?.[1] || "Airtube-video";
+        dir = await (await navigator.storage.getDirectory()).getDirectoryHandle("airtube-transfers", {create:true});
+        // Drop abandoned temporary files after a day, including those left by a closed tab.
+        for await (const [oldKey, oldHandle] of dir.entries()) {
+          if (oldHandle.kind === "file" && Number(oldKey.split("_")[0]) < Date.now()-86400000)
+            await dir.removeEntry(oldKey).catch(()=>{});
+        }
+        key = Date.now()+"_"+crypto.randomUUID();
+        const handle = await dir.getFileHandle(key, {create:true});
+        writer = await handle.createWritable();
+        $("fast-state").textContent = "Downloading parts… Keep this tab open.";
+        const began = performance.now();
+        await downloadParts(url, total, writer, transfer.signal, saved => {
+          $("fast-state").textContent = size(saved)+" / "+size(total)+" · "+size(saved*1000/Math.max(1,performance.now()-began))+"/s";
+        });
+        await writer.close();
+        writer = null;
+        const blobURL = URL.createObjectURL(await handle.getFile());
+        exportFile = {url:blobURL, dir, key};
+        key = null;
+        $("export").href = blobURL;
+        $("export").download = name;
+        $("export").hidden = $("discard").hidden = false;
+        $("fast-state").textContent = "Ready. Tap Save to Downloads. Clear the temporary copy after saving.";
+      } catch(error) {
+        const stopped = transfer.signal.aborted;
+        transfer.abort();
+        if (writer) await writer.abort().catch(()=>{});
+        if (dir && key) await dir.removeEntry(key).catch(()=>{});
+        $("fast-state").textContent = stopped ? "Transfer stopped." : error.message+" You can use Download instead.";
+      } finally {
+        transfer = null;
+        $("fast").disabled = false;
+        $("stop-fast").hidden = true;
+      }
+    };
     async function watch(id) {
       jobId = id;
       lock(true);
       $("job").hidden = false;
-      $("save").hidden = true;
+      $("save").hidden = $("fast").hidden = true;
       $("cancel").hidden = false;
       $("cancel").disabled = false;
       $("job").scrollIntoView({ behavior: "smooth", block: "nearest" });
@@ -507,6 +609,8 @@
           setTimeout(() => watch(id), 1500);
           return;
         }
+        $("fast").hidden = !ready || !navigator.storage?.getDirectory || typeof FileSystemFileHandle === "undefined" || !FileSystemFileHandle.prototype.createWritable;
+        $("fast").dataset.bytes = j.size;
         $("save").hidden = !ready;
         $("save").href = "/jobs/" + id + "/file";
         if (!ready) {
