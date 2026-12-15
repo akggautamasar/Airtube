@@ -46,12 +46,12 @@ class CookieFileError(ValueError):
 
 
 @contextmanager
-def youtube_client(config):
+def youtube_client(config, use_session=True):
     # yt-dlp writes its cookie jar on exit. Keep the supplied session unchanged.
     with tempfile.TemporaryDirectory(prefix="airtube-session-") as folder:
         source = root / "youtube-cookies.txt"
         settings = dict(config)
-        if source.is_file():
+        if use_session and source.is_file():
             target = Path(folder) / "cookies.txt"
             shutil.copyfile(source, target)
             target.chmod(0o600)
@@ -263,8 +263,8 @@ def formats(info):
         fid = f.get("format_id", "")
         if f.get("has_drm") or not re.fullmatch(r"[A-Za-z0-9_-]+", fid):
             continue
-        video = f.get("vcodec") not in (None, "none")
-        audio = f.get("acodec") not in (None, "none")
+        video = f.get("vcodec") != "none" and bool(f.get("vcodec") or f.get("height") or f.get("ext") in ("mp4", "webm", "mov"))
+        audio = f.get("acodec") != "none" and bool(f.get("acodec") or video or f.get("ext") in ("mp3","m4a","ogg","wav","flac","opus"))
         if not (video or audio):
             continue
         rows.append(
@@ -296,14 +296,95 @@ class Choice(BaseModel):
     audio: str = ""
 
 
+
+SITES = {
+    "instagram.com": r"/(?:[\w.-]+/)?(?:reels?|p|tv)/[\w-]+/?",
+    "tiktok.com": r"/(?:@[^/]+/video/\d+|t/[\w-]+|[\w-]+)/?",
+    "x.com": r"/[\w-]+/status/\d+.*",
+    "twitter.com": r"/[\w-]+/status/\d+.*",
+    "facebook.com": r"/(?:reel/|watch|[^/]+/videos/|share/v/|share/r/).*",
+    "fb.watch": r"/[\w-]+/?",
+    "vimeo.com": r"/(?:video/)?\d+(?:/[\w-]+)?/?",
+    "dailymotion.com": r"/video/[\w-]+/?",
+    "dai.ly": r"/[\w-]+/?",
+    "soundcloud.com": r"/[\w.-]+/[\w.-]+/?",
+    "bilibili.com": r"/video/[\w-]+/?",
+    "nicovideo.jp": r"/watch/[\w-]+/?",
+    "twitch.tv": r"/(?:videos/\d+|[\w-]+/clip/[\w-]+|[\w-]+)/?",
+    "reddit.com": r"/r/[\w-]+/comments/[\w-]+/.*",
+    "pinterest.com": r"/pin/[\w-]+/?",
+    "ted.com": r"/talks/[\w-]+/?",
+    "rumble.com": r"/v[\w.-]+/?",
+    "streamable.com": r"/[\w-]+/?",
+    "bandcamp.com": r"/track/[\w-]+/?",
+    "mixcloud.com": r"/[\w-]+/[\w-]+/?",
+    "imgur.com": r"/[\w-]+/?",
+}
+SEARCH = {"YouTube": "ytsearch", "SoundCloud": "scsearch",
+          "Bilibili": "bilisearch", "Niconico": "nicosearch"}
+YT = "https://www.youtube.com/watch?v="
+
+
+def media_url(link):
+    try:
+        return YT + video_id(link)
+    except HTTPException:
+        pass
+    try:
+        parts = urlsplit(link.strip())
+        host = parts.hostname or ""
+        if (parts.scheme in ("https", "http") and parts.netloc.lower() == host
+                and re.fullmatch(r"[a-z0-9.-]+", host) and "\\" not in link):
+            for domain, pattern in SITES.items():
+                if (host == domain or host.endswith("." + domain)) and re.fullmatch(pattern, parts.path):
+                    return parts._replace(scheme="https", fragment="").geturl()
+    except ValueError:
+        pass
+    raise HTTPException(422, "Paste a supported video or track link.")
+
+
+def search_media(site, query):
+    config = dict(options, extract_flat=True, playlistend=8, ignoreerrors=True)
+    with youtube_client(config, site == "YouTube") as client:
+        info = client.extract_info(SEARCH[site] + "8:" + query, download=False)
+        results = []
+        for entry in (info or {}).get("entries") or []:
+            if not entry or entry.get("is_live"):
+                continue
+            link = entry.get("webpage_url") or entry.get("url") or ""
+            if site == "YouTube" and entry.get("id"):
+                link = YT + entry["id"]
+            if site == "SoundCloud" and entry.get("permalink_url"):
+                link = entry["permalink_url"]
+            try:
+                link = media_url(link)
+            except HTTPException:
+                continue
+            results.append(dict(url=link, title=entry.get("title") or link,
+                                creator=entry.get("uploader") or entry.get("channel") or ""))
+        return results
+
+
+@app.get("/search")
+async def search(site: str, q: str):
+    if site not in SEARCH or not 1 <= len(q.strip()) <= 150:
+        raise HTTPException(422, "Choose a search site and enter up to 150 characters.")
+    if worker.locked():
+        raise HTTPException(409, "Wait for the current operation to finish.")
+    async with worker:
+        try:
+            return await asyncio.to_thread(search_media, site, q.strip())
+        except DownloadError:
+            raise HTTPException(422, "Search unavailable. Try a direct link.") from None
+
 def inspect_video(url):
-    with youtube_client(options) as client:
+    with youtube_client(dict(options, playlistend=1), url.startswith(YT)) as client:
         return client.extract_info(url, download=False)
 
 
 @app.post("/inspect")
 async def inspect(link: Link):
-    url = "https://www.youtube.com/watch?v=" + video_id(link.url)
+    url = media_url(link.url)
     if worker.locked():
         raise HTTPException(
             409, "Another request is running. Try again when it finishes."
@@ -312,7 +393,9 @@ async def inspect(link: Link):
         try:
             info = await asyncio.to_thread(inspect_video, url)
         except DownloadError as exc:
-            raise HTTPException(422, download_error(exc)) from None
+            raise HTTPException(422, download_error(exc) if url.startswith(YT) else "This site could not provide the media. Try a public single-video link.") from None
+        if not info or "entries" in info:
+            raise HTTPException(422, "Use a single video or track. Collections are unsupported.")
         rows = formats(info)
         if info.get("is_live") or not rows:
             raise HTTPException(422, "No supported on-demand formats found.")
@@ -358,7 +441,7 @@ def download(job, url, selector, expected):
         progress_hooks=[progress],
         postprocessor_hooks=[post],
     )
-    with youtube_client(config) as client:
+    with youtube_client(config, url.startswith(YT)) as client:
         client.extract_info(url, download=True)
     files = list(directory.glob("media.*"))
     if len(files) != 1 or files[0].suffix == ".part":
@@ -398,7 +481,7 @@ async def run(job, url, selector, expected):
         message = (
             str(exc)
             if type(exc) is ValueError
-            else download_error(exc)
+            else (download_error(exc) if url.startswith(YT) else "Source download failed. Refresh formats.")
             if isinstance(exc, DownloadError)
             else "Download failed. Check server access and disk space, then refresh formats."
         )
