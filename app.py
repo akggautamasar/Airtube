@@ -1,4 +1,7 @@
 import asyncio
+import http.client
+import html
+from urllib.parse import urljoin
 import json
 import os
 import re
@@ -377,6 +380,38 @@ async def search(site: str, q: str):
         except DownloadError:
             raise HTTPException(422, "Search unavailable. Try a direct link.") from None
 
+def resolve_link(link):
+    parts = urlsplit(link)
+    if parts.hostname not in ("instagram.com", "www.instagram.com", "m.instagram.com") or not parts.path.startswith("/share/"):
+        return media_url(link)
+    host = "www.instagram.com"
+    for _ in range(4):
+        if not re.fullmatch(r"/share/(?:[A-Za-z0-9_-]+/)?[A-Za-z0-9_-]+/?", parts.path):
+            break
+        connection = http.client.HTTPSConnection(host, timeout=8)
+        try:
+            connection.request("GET", parts.path + ("?" + parts.query if parts.query else ""),
+                               headers={"User-Agent": "Mozilla/5.0", "Accept": "text/html"})
+            response = connection.getresponse()
+            target = response.getheader("Location")
+            if not target and response.status == 200:
+                page = html.unescape(response.read(512000).decode("utf8", "ignore"))
+                match = re.search(r'<(?:link|meta)\b[^>]*(?:canonical|og:url)["\'][^>]*(?:href|content)=["\']([^"\']+)', page, re.I)
+                target = match.group(1) if match else None
+            if not target:
+                break
+            parts = urlsplit(urljoin("https://" + host + parts.path, target))
+            if parts.netloc not in ("instagram.com", "www.instagram.com", "m.instagram.com"):
+                break
+            if re.fullmatch(SITES["instagram.com"], parts.path):
+                return "https://" + host + parts.path
+        except (OSError, ValueError, http.client.HTTPException):
+            break
+        finally:
+            connection.close()
+    raise HTTPException(422, "Instagram could not open this share link. Open it in your browser and copy the full /reel/ or /p/ address.")
+
+
 def inspect_video(url):
     with youtube_client(dict(options, playlistend=1), url.startswith(YT)) as client:
         return client.extract_info(url, download=False)
@@ -384,13 +419,17 @@ def inspect_video(url):
 
 @app.post("/inspect")
 async def inspect(link: Link):
-    url = media_url(link.url)
+    try:
+        urlsplit(link.url)
+    except ValueError:
+        raise HTTPException(422, "Invalid link.") from None
     if worker.locked():
         raise HTTPException(
             409, "Another request is running. Try again when it finishes."
         )
     async with worker:
         try:
+            url = await asyncio.to_thread(resolve_link, link.url)
             info = await asyncio.to_thread(inspect_video, url)
         except DownloadError as exc:
             raise HTTPException(422, download_error(exc) if url.startswith(YT) else "This site could not provide the media. Try a public single-video link.") from None
