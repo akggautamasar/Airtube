@@ -223,16 +223,17 @@
       when available.
     </p>
     <section>
-      <label>Search site<select id="provider"><option>YouTube</option><option>SoundCloud</option><option>Bilibili</option><option>Niconico</option></select></label>
+      <nav id="modes"><button class="active" type="button">Paste link</button><button type="button">Keyword search</button></nav>
+      <label hidden id="site-label">Search site<select id="provider"><option>YouTube</option><option>SoundCloud</option><option>Bilibili</option><option>Niconico</option></select></label>
       <form id="form">
         <input
           type="text"
           required
           id="url"
           aria-label="Media link or search terms"
-          placeholder="Paste a link or search by name"
+          placeholder="Paste a Reel, video or audio link"
           maxlength="2048"
-        /><button class="primary" id="find">Search or open →</button>
+        /><button class="primary" id="find">Show formats →</button>
       </form>
     </section>
     <details><summary>Supported links</summary><p>Paste a single public Instagram Reel or video post, YouTube video, TikTok, Facebook video, X post, Vimeo, Dailymotion, SoundCloud, Bilibili, Niconico, Twitch clip or recording, Reddit video, Pinterest pin, TED talk, Rumble, Streamable, Bandcamp track, Mixcloud or Imgur video. Availability varies by site.</p></details>
@@ -306,7 +307,7 @@
   </footer>
   <script>
     const $ = (id) => document.getElementById(id),
-      tabs = [...document.querySelectorAll("nav button")];
+      tabs = [...document.querySelectorAll("#choices nav button")];
     let data,
       mode = 0,
       busy = false,
@@ -442,7 +443,33 @@
     }
     tabs.forEach((b, i) => (b.onclick = () => selectMode(i)));
     $("track").onchange = $("audio").onchange = update;
-    $("url").oninput = () => ($("choices").hidden = true);
+    const modes = [...document.querySelectorAll("#modes button")];
+    let searching = false;
+    function modeInput(useSearch) {
+      searching = useSearch;
+      modes.forEach((b,i) => b.classList.toggle("active", i === Number(searching)));
+      $("site-label").hidden = !searching;
+      $("find").textContent = searching ? "Search →" : "Show formats →";
+      $("url").placeholder = searching ? "Enter a title or artist" : "Paste a Reel, video or audio link";
+      $("choices").hidden = $("results").hidden = true;
+      $("error").textContent = "";
+    }
+    modes.forEach((b,i) => b.onclick = () => {
+      if (busy || searching === Boolean(i)) return;
+      modeInput(Boolean(i));
+      $("url").value = "";
+      $("url").focus();
+    });
+    function pastedLink(text) {
+      const match = text.match(/https?:\/\/[^\s<>"']+/i);
+      if (match) return match[0].replace(/[.,!?)\]]+$/, "");
+      return /^(?:[\w-]+\.)+[a-z]{2,}\/\S+$/i.test(text) ? "https://"+text : "";
+    }
+    $("url").oninput = () => {
+      if (searching && pastedLink($("url").value.trim())) modeInput(false);
+      $("choices").hidden = $("results").hidden = true;
+      $("error").textContent = "";
+    };
     $("form").onsubmit = async (e) => {
       e.preventDefault();
       $("error").textContent = "";
@@ -451,9 +478,11 @@
       $("url").readOnly = true;
       $("find").textContent = "Checking…";
       try {
-        const input = $("url").value.trim();
+        const raw = $("url").value.trim();
+        const input = pastedLink(raw) || raw;
         $("results").hidden = true;
         if (!/^https?:\/\//i.test(input)) {
+          if (!searching) throw Error("Paste a supported link or tap Keyword search.");
           const list = await api("/search?site="+encodeURIComponent($("provider").value)+"&q="+encodeURIComponent(input));
           $("results").replaceChildren();
           $("results").hidden = false;
@@ -463,6 +492,7 @@
             button.style.cssText="display:block;width:100%;text-align:left;margin:8px 0;overflow-wrap:anywhere";
             button.textContent = item.title + (item.creator ? " · "+item.creator : "");
             button.onclick = () => {
+              modeInput(false);
               $("url").value = item.url;
               $("form").requestSubmit();
             };
@@ -481,7 +511,7 @@
       } finally {
         lock(false);
         $("url").readOnly = false;
-        $("find").textContent = "Search or open →";
+        $("find").textContent = searching ? "Search →" : "Show formats →";
         if (data) update();
       }
     };
@@ -640,7 +670,10 @@
           $("bar").value = 0;
         }
       } catch (e) {
-        $("state").textContent = e.message + " Reload to retry.";
+        if (e.message.includes("Job expired")) {
+          localStorage.removeItem("job");
+          $("job").hidden = true;
+        } else $("state").textContent = e.message + " Reload to retry.";
       }
       $("cancel").hidden = true;
       lock(false);
