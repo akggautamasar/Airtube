@@ -2,7 +2,7 @@
 <html lang="en">
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>Airtube · YouTube downloads</title>
+  <title>Airtube · Media downloads</title>
   <style>
     * {
       box-sizing: border-box;
@@ -217,23 +217,26 @@
     <span class="tag">Private workspace</span>
   </header>
   <main>
-    <h1>Save YouTube videos<br />in <em>original quality.</em></h1>
+    <h1>Save video and audio<br />in <em>original quality.</em></h1>
     <p>
       Choose video with sound, a separate audio track, or silent video. Up to 8K
       when available.
     </p>
     <section>
+      <label>Search site<select id="provider"><option>YouTube</option><option>SoundCloud</option><option>Bilibili</option><option>Niconico</option></select></label>
       <form id="form">
         <input
-          type="url"
+          type="text"
           required
           id="url"
-          aria-label="YouTube link"
-          placeholder="Paste a YouTube link"
+          aria-label="Media link or search terms"
+          placeholder="Paste a link or search by name"
           maxlength="2048"
-        /><button class="primary" id="find">Show formats →</button>
+        /><button class="primary" id="find">Search or open →</button>
       </form>
     </section>
+    <details><summary>Supported links</summary><p>Paste a single public Instagram Reel or video post, YouTube video, TikTok, Facebook video, X post, Vimeo, Dailymotion, SoundCloud, Bilibili, Niconico, Twitch clip or recording, Reddit video, Pinterest pin, TED talk, Rumble, Streamable, Bandcamp track, Mixcloud or Imgur video. Availability varies by site.</p></details>
+    <section hidden id="results" aria-live="polite"></section>
     <div role="alert" id="error"></div>
     <section hidden id="choices">
       <h2 id="title"></h2>
@@ -386,7 +389,7 @@
             new Option(
               [
                 f.video
-                  ? [f.width + "×" + f.height, f.fps && f.fps + " fps", f.range]
+                  ? [f.height ? (f.width ? f.width + "×" + f.height : f.height+"p") : "Video", f.fps && f.fps + " fps", f.range]
                       .filter(Boolean)
                       .join(" ")
                   : f.bitrate && Math.round(f.bitrate) + " kbps",
@@ -448,7 +451,26 @@
       $("url").readOnly = true;
       $("find").textContent = "Checking…";
       try {
-        data = await api("/inspect", "POST", { url: $("url").value });
+        const input = $("url").value.trim();
+        $("results").hidden = true;
+        if (!/^https?:\/\//i.test(input)) {
+          const list = await api("/search?site="+encodeURIComponent($("provider").value)+"&q="+encodeURIComponent(input));
+          $("results").replaceChildren();
+          $("results").hidden = false;
+          if (!list.length) $("results").textContent = "No playable results. Try another search or paste the link.";
+          for (const item of list) {
+            const button = document.createElement("button");
+            button.style.cssText="display:block;width:100%;text-align:left;margin:8px 0;overflow-wrap:anywhere";
+            button.textContent = item.title + (item.creator ? " · "+item.creator : "");
+            button.onclick = () => {
+              $("url").value = item.url;
+              $("form").requestSubmit();
+            };
+            $("results").append(button);
+          }
+          return;
+        }
+        data = await api("/inspect", "POST", { url: input });
         $("title").textContent = data.title;
         $("channel").textContent = data.channel || "";
         $("choices").hidden = false;
@@ -459,7 +481,7 @@
       } finally {
         lock(false);
         $("url").readOnly = false;
-        $("find").textContent = "Show formats →";
+        $("find").textContent = "Search or open →";
         if (data) update();
       }
     };
