@@ -54,3 +54,18 @@ On Android, Firefox supports the [cookies.txt extension by Lennon Hill](https://
 Cookie files give access to your signed-in session. Never post them in chats or commit them. Upstream warns that using an account with yt-dlp can lead to account restrictions. Airtube stores only cookies for youtube.com and its subdomains in the Docker cache volume, with owner-only file permissions. It uses a temporary copy for each request and deletes that copy afterwards. Uploaded cookies persist across container restarts until removed. The upload limit is 256 KiB. The file is not served through download endpoints. Use the existing SSH tunnel or HTTPS to access the private app.
 
 Run `python -m unittest test_app test_session` for local media integration and session handling tests. These do not verify YouTube acceptance of real cookies on Oracle.
+
+
+## Saved login and automatic cookies
+
+The username is `air`. Set `AIRTUBE_PASSWORD` in the private `.env` file to your chosen password of at least eight characters, then recreate the application with `sudo docker compose up -d --build`. Keep the password out of Git. Recreating the app clears prepared download jobs, so finish active downloads first. For the optional containerized public gateway, include both Compose files as described in the deployment guide. A host-installed Caddy needs no configuration change when the password changes.
+
+Saved YouTube cookies are loaded automatically for format lookup and downloads. They live in the persistent `airtube_cache` volume, outside Git and outside the image, and survive application rebuilds and server restarts. Uploading once is sufficient until YouTube expires or revokes the session. The website upload and remove controls remain available.
+
+To import a cookie file already on Oracle without using the website, run from the repository directory
+
+```bash
+sudo python3 deploy/import_cookies.py /path/to/cookies.txt
+```
+
+Use `-` as the filename to read an export from standard input over SSH. This uses the same YouTube-only filtering as the website and replaces the saved session without restarting the application. Cookie values are passed on standard input and are never printed. Do not use `docker compose down -v` if you want to retain the saved session, since that removes the volume.
