@@ -40,8 +40,11 @@ class TestAirtube(unittest.TestCase):
             self.addCleanup(server.server_close)
             self.addCleanup(server.shutdown)
             base = "http://127.0.0.1:%s/" % server.server_port
+            extraction_count = 0
 
             def fixture(client, url, download):
+                nonlocal extraction_count
+                extraction_count += 1
                 return client.process_ie_result(
                     dict(
                         id="abcdefghijk",
@@ -106,6 +109,37 @@ class TestAirtube(unittest.TestCase):
                         206,
                     )
                     self.assertGreater(len(c.get(path + "/file").content), 100)
+                self.assertEqual(
+                    extraction_count, 1, "Fresh scans should avoid repeated extraction"
+                )
+                self.assertEqual(app.options["concurrent_fragment_downloads"], 4)
+                original_process = app.YoutubeDL.process_ie_result
+                expired = True
+
+                def expired_once(client, info, download=True, **kwargs):
+                    nonlocal expired
+                    if expired:
+                        expired = False
+                        template = client.params["outtmpl"]["default"]
+                        (app.Path(template).parent / "media.stale.mp4").write_bytes(
+                            b"partial"
+                        )
+                        raise app.DownloadError("Expired media URL")
+                    return original_process(client, info, download=download, **kwargs)
+
+                with patch.object(app.YoutubeDL, "process_ie_result", expired_once):
+                    key = c.post(
+                        "/jobs", json=dict(scan=scan, primary="137", audio="140")
+                    ).json()["id"]
+                    for _ in range(100):
+                        state = c.get("/jobs/" + key).json()
+                        if state["state"] in ("Ready", "Failed"):
+                            break
+                        time.sleep(0.1)
+                    self.assertEqual(state["state"], "Ready", state)
+                    self.assertEqual(
+                        extraction_count, 2, "Expired cached URLs should refresh once"
+                    )
 
 
 if __name__ == "__main__":

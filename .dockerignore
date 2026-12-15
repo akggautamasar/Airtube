@@ -3,5 +3,6 @@
 !app.py
 !media.py
 !bot.py
+!bot_choices.py
 !telegram_media.py
 !index.html

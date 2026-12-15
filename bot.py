@@ -14,6 +14,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import httpx
 
+import bot_choices as bc
 import telegram_media as tm
 from telegram_media import UPLOAD_LIMIT
 
@@ -28,7 +29,7 @@ HELP = """Send one public link to save a video, Reel, audio track or direct imag
  /cancel — stop the current job
  /recent — open a prepared file on the website
 
-Plain links prefer up to 1080p with sound. Use Download original for the full file. Large files may open in your browser. Only save media you have permission to download."""
+Paste a link to choose video quality or Audio only before downloading. Buttons marked Fast usually avoid video conversion. Use Download original for the full file. Large files may open in your browser. Only save media you have permission to download."""
 
 
 class UserError(Exception):
@@ -36,59 +37,10 @@ class UserError(Exception):
 
 
 def choose(scan, command):
-    rows = scan["formats"]
-    audio = [f for f in rows if f["audio"] and not f["video"]]
-    combined = [f for f in rows if f["video"] and f["audio"]]
-    choice = {"scan": scan["scan"]}
-    if command == "/audio":
-        if audio:
-            chosen = audio[0]
-        elif combined:
-            chosen = combined[0]
-            choice["extract_audio"] = True
-        else:
-            raise UserError("This file has no available audio track.")
-    elif rows[0].get("photo"):
-        chosen = rows[0]
-    else:
-        video = [f for f in rows if f["video"] and (f["audio"] or audio)]
-        video = video or [f for f in rows if f["video"]]
-        if video:
-            limit = {"/720": 720, "/best": float("inf")}.get(command, 1080)
-
-            def pixels(f):
-                return min(
-                    f.get("width") or float("inf"), f.get("height") or float("inf")
-                )
-
-            eligible = [f for f in video if pixels(f) <= limit]
-
-            def rank(row):
-                compatible = command not in ("/best", "/file") and (
-                    row.get("codec") or ""
-                ).startswith(("avc", "h264"))
-                return pixels(row), compatible
-
-            chosen = max(eligible, key=rank) if eligible else min(video, key=pixels)
-            if not chosen["audio"] and audio:
-                sound = audio[0]
-                if command not in ("/best", "/file"):
-                    sound = next(
-                        (
-                            a
-                            for a in audio
-                            if a.get("ext") == "m4a"
-                            and a.get("language") == sound.get("language")
-                        ),
-                        sound,
-                    )
-                choice["audio"] = sound["id"]
-        elif audio:
-            chosen = audio[0]
-        else:
-            raise UserError("No usable media here.")
-    choice["primary"] = chosen["id"]
-    return choice
+    try:
+        return bc.choose(scan, command)
+    except ValueError as exc:
+        raise UserError(str(exc)) from None
 
 
 def private_sender(message):
@@ -195,8 +147,21 @@ class Card:
         self.sending = False
         self.can_audio = False
         self.can_smaller = False
+        self.options = []
+        self.created = time.monotonic()
+        self.waiting = False
+        self.offered = False
+        self.choice = None
+        self.cache_key = None
 
     def buttons(self, path=None):
+        if self.waiting:
+            rows = [
+                [{"text": item.label, "callback_data": f"pick:{self.token}:{i}"}]
+                for i, item in enumerate(self.options)
+            ]
+            rows.append([{"text": "Dismiss", "callback_data": "dismiss:" + self.token}])
+            return {"inline_keyboard": rows}
         if path is None:
             return {
                 "inline_keyboard": []
@@ -224,7 +189,30 @@ class Card:
         if isinstance(reply, dict):
             self.id = reply.get("message_id")
 
+    def selection(self, scan):
+        self.scan = scan
+        self.created = scan.get("_cached_at", self.created)
+        self.options = bc.menu(scan)
+        if not self.options:
+            raise UserError("No usable media here.")
+        self.waiting = True
+        self.offered = True
+        self.status = "Choose video quality or Audio only. Fast avoids video conversion. Large files may need the website. Sizes are source estimates."
+        if not self.update(self.status, force=True, preview=True):
+            reply = self.bot.call(
+                "sendMessage",
+                json={
+                    "chat_id": self.bot.owner,
+                    "text": caption(scan, self.url, self.status),
+                    "parse_mode": "HTML",
+                    "reply_markup": self.buttons(),
+                    "link_preview_options": {"is_disabled": True},
+                },
+            )
+            self.id = reply["message_id"]
+
     def attach(self, scan, choice):
+        self.waiting = False
         self.scan = scan
         self.choice = choice
         rows = scan["formats"]
@@ -243,7 +231,10 @@ class Card:
         status = "📥 Downloading to Airtube…"
         cover = (
             tm.preview(scan.get("thumbnail"))
-            if self.id and not selected.get("photo")
+            if self.id
+            and not self.offered
+            and not self.photo
+            and not selected.get("photo")
             else None
         )
         if cover:
@@ -270,7 +261,7 @@ class Card:
                 return
         self.update(status, force=True)
 
-    def update(self, status, *, force=False, end=False, path=None):
+    def update(self, status, *, force=False, end=False, path=None, preview=False):
         self.status = status
         if not self.id or (not force and time.monotonic() - self.last_update < 4):
             return
@@ -291,7 +282,7 @@ class Card:
             body["caption"] = content
             return self.bot.optional("editMessageCaption", json=body)
         else:
-            body.update(text=content, link_preview_options={"is_disabled": True})
+            body.update(text=content, link_preview_options={"is_disabled": not preview})
             return self.bot.optional("editMessageText", json=body)
 
     def progress(self, job):
@@ -330,6 +321,8 @@ class Bot:
         self.owner, self.public_url = owner, public_url.rstrip("/")
         self.job = None
         self.actions = {}
+        self.menus = {}
+        self.uploads = {}
         self.card = None
         self.results = []
         self.result_time = 0
@@ -407,7 +400,21 @@ class Bot:
             files = {field: (name + "." + upload.ext, stream, upload.mime)}
             if thumb:
                 files["thumbnail"] = thumb
-            self.call(method, data=data, files=files, timeout=240)
+            result = self.call(method, data=data, files=files, timeout=240)
+            media = result.get(field) if isinstance(result, dict) else None
+            if isinstance(media, list):
+                media = media[-1] if media else None
+            if card.cache_key and isinstance(media, dict) and media.get("file_id"):
+                self.uploads[card.cache_key] = {
+                    "field": field,
+                    "method": method,
+                    "id": media["file_id"],
+                    "caption": data["caption"],
+                    "path": path,
+                    "created": time.monotonic(),
+                }
+                while len(self.uploads) > 24:
+                    self.uploads.pop(next(iter(self.uploads)))
 
     def deliver(self, path, job, card, command):
         """Leave the server copy intact. Serve it via a protected link on any size failure."""
@@ -451,6 +458,7 @@ class Bot:
                             ext,
                             lambda: self.cancelled,
                             lambda stage: card.update(stage, force=True),
+                            allow_conversion=command != "/best",
                         )
                     except (
                         tm.Unsuitable,
@@ -480,18 +488,88 @@ class Bot:
                     "Upload interrupted. Tap below to get the file from Airtube.", path
                 )
 
-    def transfer(self, url, command):
+    def remember(self, card):
+        self.menus[card.token] = card
+        while len(self.menus) > 12:
+            self.menus.pop(next(iter(self.menus)))
+
+    def scan_cached(self, url, photo=False):
+        for card in reversed(self.menus.values()):
+            if (
+                card.scan
+                and card.url == url
+                and time.monotonic() - card.scan.get("_cached_at", card.created) < 600
+                and bool(card.scan["formats"][0].get("photo")) == photo
+            ):
+                return card.scan
+        result = self.request("/inspect", "POST", json={"url": url, "photo": photo})
+        result["_cached_at"] = time.monotonic()
+        return result
+
+    def offer(self, url):
         card = self.card = Card(self, url)
         try:
             card.begin()
-            scan = self.request(
-                "/inspect", "POST", json={"url": url, "photo": command == "/photo"}
-            )
+            scan = self.scan_cached(url)
             if self.cancelled:
                 raise tm.Cancelled
-            choice = choose(scan, command)
-            self.job = "/jobs/" + self.request("/jobs", "POST", json=choice)["id"]
+            self.remember(card)
+            card.selection(scan)
+        except tm.Cancelled:
+            card.finish("Cancelled.")
+        except UserError as exc:
+            card.finish(str(exc))
+        except Exception:
+            card.finish("Could not open this link. Try again in a minute.")
+        finally:
+            self.card = None
+
+    def replay(self, card, key):
+        saved = self.uploads.get(key)
+        if not saved:
+            return False
+        if time.monotonic() - saved["created"] > 6 * 3600:
+            self.uploads.pop(key, None)
+            return False
+        path = saved["path"]
+        try:
+            self.request(path.removesuffix("/file"))
+        except (httpx.HTTPError, UserError):
+            path = None
+        field = saved["field"]
+        data = {
+            "chat_id": self.owner,
+            field: saved["id"],
+            "caption": saved["caption"],
+            "parse_mode": "HTML",
+            "reply_markup": card.buttons(path) if path else {"inline_keyboard": []},
+        }
+        try:
+            self.call(saved["method"], json=data, timeout=240)
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code == 400:
+                self.uploads.pop(key, None)
+                return False
+            raise
+        card.clear()
+        return True
+
+    def transfer(self, url, command, selected=None):
+        card = self.card = selected[0] if selected else Card(self, url)
+        card.sending = False
+        try:
+            if not selected:
+                card.begin()
+            scan = card.scan if selected else self.scan_cached(url, command == "/photo")
+            if self.cancelled:
+                raise tm.Cancelled
+            choice = selected[1] if selected else choose(scan, command)
             card.attach(scan, choice)
+            self.remember(card)
+            card.cache_key = bc.cache_key(url, scan, choice, command)
+            if self.replay(card, card.cache_key):
+                return
+            self.job = "/jobs/" + self.request("/jobs", "POST", json=choice)["id"]
             while True:
                 if self.cancelled:
                     self.request(self.job, "DELETE")
@@ -506,7 +584,7 @@ class Bot:
                 if job["state"] == "Failed":
                     raise UserError(job["error"])
                 card.progress(job)
-                time.sleep(2)
+                time.sleep(1)
         except tm.Cancelled:
             card.finish("Cancelled.")
         except UserError as exc:
@@ -536,6 +614,24 @@ class Bot:
             else:
                 self.cancelled = True
                 reply = "Stopping…"
+        elif action in ("pick", "dismiss"):
+            token, _, index = token.partition(":")
+            pending = self.menus.get(token)
+            if (
+                pending
+                and pending.id == message.get("message_id")
+                and time.monotonic() - pending.created < 900
+            ):
+                if running:
+                    reply = "Please wait for the current request."
+                elif action == "dismiss":
+                    self.menus.pop(token, None)
+                    pending.waiting = False
+                    pending.finish("Dismissed. Send another link when ready.")
+                    reply = "Dismissed."
+                elif index.isdigit() and 0 <= int(index) < len(pending.options):
+                    task = (pending, int(index))
+                    reply = "Preparing your selection…"
         elif action in ("audio", "720") and token in self.actions:
             url, created = self.actions[token]
             if running:
@@ -602,11 +698,18 @@ class Bot:
             if not match:
                 return self.say(HELP)
             url = match[0].rstrip(".,!)]")
-        return self.transfer(url, command)
+        return (
+            self.transfer(url, command) if command.startswith("/") else self.offer(url)
+        )
 
     def process(self, text):
         try:
-            self.handle(text)
+            if isinstance(text, tuple):
+                card, index = text
+                option = card.options[index]
+                self.transfer(card.url, option.command, (card, option.choice))
+            else:
+                self.handle(text)
         except UserError as error:
             self.say(str(error))
         except Exception:
@@ -669,6 +772,15 @@ class Bot:
                                 self.say("Upload already started.")
                             elif running:
                                 self.cancelled = True
+                            elif (
+                                self.menus
+                                and (
+                                    pending := next(reversed(self.menus.values()))
+                                ).waiting
+                            ):
+                                pending.waiting = False
+                                pending.finish("Cancelled.")
+                                self.menus.pop(pending.token, None)
                             else:
                                 self.say("No active request.")
                         elif text == "/status":

@@ -1,4 +1,5 @@
 import asyncio
+import copy
 import html
 import http.client
 import json
@@ -41,6 +42,7 @@ options = dict(
     socket_timeout=25,
     retries=3,
     fragment_retries=3,
+    concurrent_fragment_downloads=4,
     skip_unavailable_fragments=False,
 )
 
@@ -569,7 +571,11 @@ async def inspect(link: Link):
             rows={r["id"]: r for r in rows},
             mime=info["mime"] if direct else None,
             expires=time.monotonic() + 1800,
+            inspected=time.monotonic(),
+            info=None if direct else info,
         )
+        while len(scans) > 64:
+            scans.pop(next(iter(scans)))
         return dict(
             scan=token,
             title=title,
@@ -608,7 +614,9 @@ def download(job, url, selector, expected):
         if job["mime"].startswith("image/"):
             return output
     else:
-        output = download_streams(directory, url, selector, progress, post)
+        output = download_streams(
+            directory, url, selector, progress, post, job.get("info")
+        )
     if job.get("extract_audio"):
         post({})
         audio = directory / "converted.m4a"
@@ -647,7 +655,7 @@ SAFE_INPUT = [
 ]
 
 
-def download_streams(directory, url, selector, progress, post):
+def download_streams(directory, url, selector, progress, post, info=None):
     config = dict(
         options,
         format=selector,
@@ -657,7 +665,26 @@ def download_streams(directory, url, selector, progress, post):
         postprocessor_hooks=[post],
     )
     with youtube_client(config, url.startswith(YT)) as client:
-        client.extract_info(url, download=True)
+        if info:
+            # Extractor metadata was produced by this server. Re-select tracks using
+            # the new format selector and a copy because yt-dlp mutates the dictionary.
+            cached = copy.deepcopy(info)
+            for key in (
+                "requested_downloads",
+                "requested_formats",
+                "requested_subtitles",
+            ):
+                cached.pop(key, None)
+            try:
+                client.process_ie_result(cached, download=True)
+            except DownloadError:
+                # A media URL can expire before the scan. Refresh once on failure.
+                for stale in directory.glob("media*"):
+                    if stale.is_file():
+                        stale.unlink()
+                client.extract_info(url, download=True)
+        else:
+            client.extract_info(url, download=True)
     files = list(directory.glob("media.*"))
     if len(files) != 1 or files[0].suffix == ".part":
         raise ValueError("Incomplete output. Try a different format.")
@@ -713,6 +740,7 @@ async def run(job, url, selector, expected):
         )
         job.update(state="Failed", error="Cancelled" if job["cancel"] else message)
     finally:
+        job.pop("info", None)
         job["expires"] = time.monotonic() + 3600
 
 
@@ -756,6 +784,9 @@ async def start(choice: Choice):
         title=scan["title"],
         mime=scan.get("mime"),
         extract_audio=choice.extract_audio,
+        info=scan.get("info")
+        if time.monotonic() - scan.get("inspected", 0) < 600
+        else None,
         cancel=False,
         readers=0,
         directory=Path(tempfile.mkdtemp(prefix="airtube-job-", dir=root)),

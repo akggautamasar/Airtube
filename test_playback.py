@@ -134,7 +134,7 @@ class PlaybackTest(unittest.TestCase):
         with patch.object(
             tm, "preview", return_value=("cover.jpg", b"test-cover", "image/jpeg")
         ):
-            self.bot.handle(self.url)
+            self.bot.handle("/video " + self.url)
         methods = [name for name, _ in self.sent]
         self.assertEqual(methods.count("sendMessage"), 1)
         self.assertIn("editMessageMedia", methods)
@@ -224,7 +224,7 @@ class PlaybackTest(unittest.TestCase):
                 fields(self.sent[-2][1])["document"], self.source.read_bytes()
             )
             self.reject = True
-            self.bot.handle(self.url)
+            self.bot.handle("/video " + self.url)
             self.assertEqual(self.sent[-2][0], "sendDocument")
             self.assertIn("sendVideo", [name for name, _ in self.sent])
 

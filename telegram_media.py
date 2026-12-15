@@ -113,7 +113,30 @@ def render(source, output, args, cancelled):
                 process.kill()
 
 
-def prepare(source, ext, cancelled, progress):
+def fast_start(path):
+    # Inspect MP4 boxes without reading the media payload into memory.
+    with path.open("rb") as stream:
+        total = path.stat().st_size
+        for _ in range(32):
+            at = stream.tell()
+            header = stream.read(8)
+            if len(header) != 8:
+                return False
+            length = int.from_bytes(header[:4], "big")
+            name = header[4:]
+            if name == b"moov":
+                return True
+            if name == b"mdat":
+                return False
+            if length == 1:
+                length = int.from_bytes(stream.read(8), "big")
+            if length < 8 or at + length > total:
+                return False
+            stream.seek(at + length)
+    return False
+
+
+def prepare(source, ext, cancelled, progress, *, allow_conversion=True):
     size = source.stat().st_size
     if ext in IMAGES:
         if ext in ("jpg", "jpeg", "png") and size <= PHOTO_LIMIT:
@@ -162,9 +185,34 @@ def prepare(source, ext, cancelled, progress):
     )
     args = ["-map", f"0:{video['index']}"]
     if copy:
+        if (
+            ext == "mp4"
+            and (
+                not audio
+                or (audio["codec_name"] == "aac" and audio.get("channels", 0) <= 2)
+            )
+            and fast_start(source)
+        ):
+            width, height = video["width"], video["height"]
+            if any(
+                item.get("rotation", 0) % 180
+                for item in video.get("side_data_list", [])
+            ):
+                width, height = height, width
+            return Upload(
+                source,
+                "video",
+                "mp4",
+                "video/mp4",
+                duration,
+                width,
+                height,
+            )
         progress("🎬 Preparing MP4")
         args += ["-c:v", "copy"]
     else:
+        if not allow_conversion:
+            raise Unsuitable
         # Bound conversion cost on small ARM instances. Target a full-length file,
         # never use -fs (which can return success with a truncated video).
         if not 0 < seconds <= 720 or video["width"] * video["height"] > 3840 * 2160:
