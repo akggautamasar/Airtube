@@ -146,24 +146,40 @@ def duration(value):
 
 
 def saavn_search(query):
+    payload = api("/search", query=query).get("results")
+    if not isinstance(payload, list):
+        raise media.MediaError("JioSaavn returned an invalid search response.")
     results = []
-    for row in api("/search", query=query).get("results") or []:
+    for row in payload:
         if not isinstance(row, dict):
             continue
-        url = SONG + str(row.get("id") or "")
-        if not song_id(url) or not row.get("title"):
+        key, title = row.get("id"), row.get("title")
+        if not isinstance(key, str) or not isinstance(title, str):
             continue
-        more = row.get("more_info") or {}
+        url = SONG + key
+        title = html.unescape(title).strip()
+        if not song_id(url) or not title:
+            continue
+        more = row.get("more_info")
+        more = more if isinstance(more, dict) else {}
+        images = row.get("images")
+        images = images if isinstance(images, dict) else {}
+        creator = next(
+            (v for v in (more.get("singers"), row.get("album")) if isinstance(v, str) and v.strip()),
+            "",
+        )
+        length = duration(row.get("duration"))
         results.append(
             dict(
                 url=url,
-                title=html.unescape(row["title"])[:260],
-                creator=html.unescape(more.get("singers") or row.get("album") or "")[
-                    :180
-                ],
-                duration=duration(row.get("duration")),
-                thumbnail=cdn((row.get("images") or {}).get("500x500"))
-                or cdn(row.get("image")),
+                title=title[:260],
+                creator=html.unescape(creator).strip()[:180],
+                duration=length if length is not None and 0 <= length <= 604800 else None,
+                thumbnail=next(
+                    (valid for v in (images.get("500x500"), images.get("150x150"), row.get("image"))
+                     if (valid := cdn(v))),
+                    None,
+                ),
             )
         )
     return results
@@ -261,16 +277,24 @@ class Search:
                 else extract(provider, query, 16)
             )
             rows = []
-            for row in raw[:16]:
+            if not isinstance(raw, list):
+                return None
+            for row in raw[:64]:
+                if not isinstance(row, dict) or not isinstance(row.get("title"), str):
+                    continue
                 track = dict(row, source=provider)
-                if track.get("thumbnail") and len(track["thumbnail"]) > 2048:
+                thumbnail = track.get("thumbnail")
+                if not isinstance(thumbnail, str) or len(thumbnail) > 2048:
                     track["thumbnail"] = None
-                track["title"] = track["title"][:260]
-                track["creator"] = (track.get("creator") or "")[:180]
+                track["title"] = track["title"].strip()[:260]
+                creator = track.get("creator")
+                track["creator"] = creator[:180] if isinstance(creator, str) else ""
                 try:
                     rows.append(Track(**track).model_dump())
                 except ValueError:
                     continue
+                if len(rows) == 16:
+                    break
             return rows
         except Exception:
             # Provider errors can include signed URLs and private query text.
@@ -281,8 +305,12 @@ class Search:
     async def query(self, source, query, extract):
         key = (source, query.casefold())
         cached = self.cache.get(key)
-        if cached and time.monotonic() - cached[0] < 180:
-            return cached[1]
+        # Retry degraded searches sooner so a recovering provider is not hidden
+        # for the full healthy-cache lifetime.
+        if cached:
+            ttl = 15 if cached[1]["unavailable"] else 180
+            if time.monotonic() - cached[0] < ttl:
+                return cached[1]
         providers = MIX if source == "All" else (source,)
 
         async def fetch(provider):
