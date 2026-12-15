@@ -200,6 +200,37 @@
         font-size: 12px;
       }
     }
+  body{background:linear-gradient(165deg,#eaeaff 0, #f6f7fb 380px);min-height:100vh}
+    header,main,footer{width:min(92%,740px)}
+    header{padding:18px 0}
+    main{padding:16px 0 28px}
+    h1{font-size:clamp(28px,5vw,40px);margin:0 0 20px;letter-spacing:-.045em}
+    section{box-shadow:0 5px 22px #22264d09;border-radius:18px;margin:14px 0}
+    #modes{margin:0 0 16px;background:transparent;padding:0;border-radius:0;border-bottom:1px solid #e5e7f1;gap:20px;justify-content:flex-start}
+    #modes button{flex:none;padding:8px 2px 12px;border-radius:0;border-bottom:3px solid transparent;color:#59647b;font-size:15px}
+    #modes .active{box-shadow:none;color:#4938ce;border-color:#5342dc}
+    .entry{display:flex;align-items:center;flex:1;min-width:0;background:#f8f9fd;border:1px solid #d7dceb;border-radius:12px;padding-right:6px}
+    .entry:focus-within{outline:2px solid #786bef}
+    #url{background:transparent;border:0;outline:none;width:100%;padding:14px 10px}
+    #paste,.quiet{color:#4938ce;background:#eeedff;border:0;padding:10px 12px;font-size:14px}
+    #choices nav button:disabled{cursor:default;opacity:.45}
+    #choices h2,#name{font-size:19px;line-height:1.35}
+    #channel{margin-top:4px}
+    #choices label{margin-bottom:12px}
+    select{padding:12px;background:#fafbfe}
+    #choices .row{padding-top:14px;border-top:1px solid #e6e9f3;margin-top:14px}
+    #summary{font-weight:600;color:#36405b}
+    #details,main>details{font-size:14px;color:#545f78}
+    summary{cursor:pointer;font-weight:600;padding:6px 0}
+    #technical,#fast-state{overflow-wrap:anywhere}
+    #job .row{flex-wrap:wrap}
+    #state,#fast-state{flex-basis:100%}
+    #fast-state:empty{display:none}
+    #error:not(:empty){border-radius:10px;background:#fff2ef;padding:12px;margin-top:12px}
+    #session-panel a{padding:0;border:none;color:#4938ce;text-decoration:underline}
+    #cookie-file{width:100%}
+    #choices,#job,#results{scroll-margin-top:12px}
+    @media(max-width:600px){#choices nav button{font-size:12px;padding:12px 0}#summary{text-align:center}#job .row>*{flex-basis:auto}#modes{gap:15px}footer{gap:12px}footer strong{white-space:nowrap}}
   </style>
   <header>
     <div class="logo">
@@ -214,26 +245,22 @@
         /></svg
       >Airtube
     </div>
-    <span class="tag">Private workspace</span>
+    <button class="quiet" id="settings">YouTube session</button>
   </header>
   <main>
-    <h1>Save video and audio<br />in <em>original quality.</em></h1>
-    <p>
-      Choose video with sound, a separate audio track, or silent video. Up to 8K
-      when available.
-    </p>
+    <h1>Download <em>video &amp; audio</em></h1>
     <section>
       <nav id="modes"><button class="active" type="button">Paste link</button><button type="button">Keyword search</button></nav>
       <label hidden id="site-label">Search site<select id="provider"><option>YouTube</option><option>SoundCloud</option><option>Bilibili</option><option>Niconico</option></select></label>
-      <form id="form">
+      <form id="form"><div class="entry">
         <input
           type="text"
           required
           id="url"
           aria-label="Media link or search terms"
-          placeholder="Paste a Reel, video or audio link"
+          placeholder="Paste a media link"
           maxlength="2048"
-        /><button class="primary" id="find">Show formats →</button>
+        /><button id="paste" type="button">Paste</button></div><button class="primary" id="find">Show formats →</button>
       </form>
     </section>
     <details><summary>Supported links</summary><p>Paste a single public Instagram Reel or video post, YouTube video, TikTok, Facebook video, X post, Vimeo, Dailymotion, SoundCloud, Bilibili, Niconico, Twitch clip or recording, Reddit video, Pinterest pin, TED talk, Rumble, Streamable, Bandcamp track, Mixcloud or Imgur video. Availability varies by site.</p></details>
@@ -251,6 +278,7 @@
         ><select id="track"></select
       ></label>
       <label id="pair">Audio track<select id="audio"></select></label>
+      <details id="details"><summary>Format details</summary><small id="technical"></small></details>
       <div class="row">
         <small id="summary"></small
         ><button class="primary" id="start">Prepare file</button>
@@ -384,29 +412,25 @@
       $("start").disabled = value;
     }
     function fill(id, list) {
-      $(id).replaceChildren(
-        ...list.map(
-          (f) =>
-            new Option(
-              [
-                f.video
-                  ? [f.height ? (f.width ? f.width + "×" + f.height : f.height+"p") : "Video", f.fps && f.fps + " fps", f.range]
-                      .filter(Boolean)
-                      .join(" ")
-                  : f.bitrate && Math.round(f.bitrate) + " kbps",
-                f.language,
-                f.ext.toUpperCase(),
-                f.codec?.split(".")[0],
-                f.video && f.audio && "with sound",
-                f.size && "~" + size(f.size),
-                "#" + f.id,
-              ]
-                .filter(Boolean)
-                .join(" · "),
-              f.id,
-            ),
-        ),
-      );
+      const names = list.map(f => {
+        const pixels = Math.min(f.width || Infinity, f.height || Infinity);
+        const quality = pixels === Infinity ? "Video" : pixels + "p";
+        const audio = f.bitrate ? Math.round(f.bitrate) + " kbps" : "Audio";
+        return [f.video ? quality : audio, f.ext.toUpperCase(), f.language,
+          f.fps >= 50 && f.fps + " fps", f.range && f.range !== "SDR" && f.range,
+          f.size && "~" + size(f.size)].filter(Boolean).join(" · ");
+      });
+      const seen = new Map();
+      $(id).replaceChildren(...list.map((f,i) => {
+        let label = names[i];
+        if (names.indexOf(label) !== names.lastIndexOf(label)) {
+          label += " · " + (f.codec?.split(".")[0] || "Track");
+          const n = (seen.get(label) || 0) + 1;
+          seen.set(label,n);
+          if (n > 1) label += " " + n;
+        }
+        return new Option(label,f.id);
+      }));
     }
     function selectMode(i) {
       mode = i;
@@ -431,6 +455,10 @@
       const v = find("track"),
         a = mode === 0 && v && !v.audio ? find("audio") : null;
       $("pair").hidden = !a;
+      $("technical").textContent = [v,a].filter(Boolean).map(f =>
+        [f.width && f.height && f.width+"×"+f.height, f.codec, f.fps && f.fps+" fps", f.range, "#"+f.id].filter(Boolean).join(" · ")
+      ).join(" / ");
+      $("details").hidden = !v;
       $("start").disabled = busy || !v;
       $("summary").textContent = !v
         ? "No tracks available for this option."
@@ -450,7 +478,7 @@
       modes.forEach((b,i) => b.classList.toggle("active", i === Number(searching)));
       $("site-label").hidden = !searching;
       $("find").textContent = searching ? "Search →" : "Show formats →";
-      $("url").placeholder = searching ? "Enter a title or artist" : "Paste a Reel, video or audio link";
+      $("url").placeholder = searching ? "Enter a title or artist" : "Paste a media link";
       $("choices").hidden = $("results").hidden = true;
       $("error").textContent = "";
     }
@@ -465,6 +493,23 @@
       if (match) return match[0].replace(/[.,!?)\]]+$/, "");
       return /^(?:[\w-]+\.)+[a-z]{2,}\/\S+$/i.test(text) ? "https://"+text : "";
     }
+    $("settings").onclick = () => {
+      $("session-panel").open = true;
+      $("session-panel").scrollIntoView({behavior:"smooth"});
+    };
+    $("paste").onclick = async () => {
+      if (busy) return;
+      try {
+        const text = await navigator.clipboard.readText();
+        if (!$("url").readOnly) {
+          $("url").value = text.trim();
+          $("url").dispatchEvent(new Event("input"));
+        }
+      } catch {
+        $("url").focus();
+        $("error").textContent = "Long-press the input and choose Paste.";
+      }
+    };
     $("url").oninput = () => {
       if (searching && pastedLink($("url").value.trim())) modeInput(false);
       $("choices").hidden = $("results").hidden = true;
@@ -504,7 +549,11 @@
         $("title").textContent = data.title;
         $("channel").textContent = data.channel || "";
         $("choices").hidden = false;
-        selectMode(0);
+        const audio = data.formats.some(f => !f.video);
+        const available = [data.formats.some(f => f.video && (f.audio || audio)), audio, data.formats.some(f => f.video && !f.audio)];
+        tabs.forEach((tab,i)=>tab.disabled = !available[i]);
+        selectMode(available.indexOf(true));
+        $("choices").scrollIntoView({behavior:"smooth",block:"nearest"});
       } catch (e) {
         $("error").textContent = e.message;
         if (e.message.includes("verification")) $("session-panel").open = true;
