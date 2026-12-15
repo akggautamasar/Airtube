@@ -231,6 +231,25 @@
     #cookie-file{width:100%}
     #choices,#job,#results{scroll-margin-top:12px}
     @media(max-width:600px){#choices nav button{font-size:12px;padding:12px 0}#summary{text-align:center}#job .row>*{flex-basis:auto}#modes{gap:15px}footer{gap:12px}footer strong{white-space:nowrap}}
+  .media{display:flex;align-items:center;gap:16px;min-width:0}
+    .media>div:last-child{min-width:0;overflow-wrap:anywhere}
+    .art{position:relative;flex:0 0 31%;aspect-ratio:16/10;border-radius:14px;overflow:hidden;background:linear-gradient(135deg,#30275e,#7868ee);color:white;display:grid;place-items:center}
+    .art img{position:absolute;width:100%;height:100%;object-fit:cover;inset:0}
+    .art time{position:absolute;right:5px;bottom:5px;background:#101022dc;padding:2px 6px;border-radius:5px;font:600 11px system-ui}
+    #results button.media{width:100%;text-align:left;padding:12px 0;border:none;border-bottom:1px solid #e9eaf2;border-radius:0}
+    #results .art{flex-basis:26%}
+    #results strong{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;line-height:1.35}
+    .media small{font-weight:400;margin-top:4px}
+    .group{font-size:14px;font-weight:650;margin:16px 0}
+    .picks{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(136px,100%),1fr));gap:8px;margin:8px 0}
+    .picks button{position:relative;text-align:left;padding:11px 12px;overflow-wrap:anywhere;line-height:1.4}
+    .picks button[aria-pressed=true]{background:#f2efff;border-color:#5744db;box-shadow:inset 0 0 0 1px #5744db;color:#4231bc}
+    .picks button[aria-pressed=true]::after{content:"✓";position:absolute;right:9px;top:9px}
+    .picks strong{display:block;padding-right:16px;font-size:15px}
+    .picks small{font-size:12px;font-weight:450}
+    .more{color:#4938ce;border:0;padding:6px 0;font-size:14px}
+    button:focus-visible{outline:3px solid #aa9bff;outline-offset:2px}
+    @media(max-width:530px){.media{gap:10px}.art,#results .art{flex-basis:33%;aspect-ratio:1.26}#choices h2,#results strong{font-size:15px}.picks{grid-template-columns:repeat(2,minmax(0,1fr))}.media small{font-size:12px}}
   </style>
   <header>
     <div class="logo">
@@ -267,17 +286,13 @@
     <section hidden id="results" aria-live="polite"></section>
     <div role="alert" id="error"></div>
     <section hidden id="choices">
-      <h2 id="title"></h2>
-      <small id="channel"></small>
+      <div class="media"><div class="art" id="cover"></div><div><h2 id="title"></h2><small id="channel"></small></div></div>
       <nav>
         <button>Video + sound</button><button>Audio only</button
         ><button>Video only</button>
       </nav>
-      <label
-        ><span id="kind"></span
-        ><select id="track"></select
-      ></label>
-      <label id="pair">Audio track<select id="audio"></select></label>
+      <div class="group"><span id="kind"></span><select hidden id="track"></select><div class="picks" id="track-list" role="group" aria-labelledby="kind"></div><button class="more" id="track-more"></button></div>
+      <div class="group" id="pair">Audio track<select hidden id="audio"></select><div class="picks" id="audio-list" role="group" aria-label="Audio track"></div><button class="more" id="audio-more"></button></div>
       <details id="details"><summary>Format details</summary><small id="technical"></small></details>
       <div class="row">
         <small id="summary"></small
@@ -411,26 +426,54 @@
       $("find").disabled = value;
       $("start").disabled = value;
     }
-    function fill(id, list) {
-      const names = list.map(f => {
-        const pixels = Math.min(f.width || Infinity, f.height || Infinity);
-        const quality = pixels === Infinity ? "Video" : pixels + "p";
-        const audio = f.bitrate ? Math.round(f.bitrate) + " kbps" : "Audio";
-        return [f.video ? quality : audio, f.ext.toUpperCase(), f.language,
-          f.fps >= 50 && f.fps + " fps", f.range && f.range !== "SDR" && f.range,
-          f.size && "~" + size(f.size)].filter(Boolean).join(" · ");
-      });
-      const seen = new Map();
-      $(id).replaceChildren(...list.map((f,i) => {
-        let label = names[i];
-        if (names.indexOf(label) !== names.lastIndexOf(label)) {
-          label += " · " + (f.codec?.split(".")[0] || "Track");
-          const n = (seen.get(label) || 0) + 1;
-          seen.set(label,n);
-          if (n > 1) label += " " + n;
-        }
-        return new Option(label,f.id);
-      }));
+    function artwork(container,item) {
+      container.textContent = "▶";
+      if (item.thumbnail?.startsWith("https://")) {
+        const img = new Image();
+        img.alt = "";
+        img.loading = "lazy";
+        img.referrerPolicy = "no-referrer";
+        img.onerror = () => img.remove();
+        img.src = item.thumbnail;
+        container.append(img);
+      }
+      if (Number(item.duration)>0) {
+        const time = document.createElement("time");
+        const sec = Math.floor(item.duration);
+        const pad = n => String(n).padStart(2,"0");
+        time.textContent = (sec>=3600 ? Math.floor(sec/3600)+":"+pad(Math.floor(sec/60)%60) : Math.floor(sec/60))+":"+pad(sec%60);
+        container.append(time);
+      }
+    }
+    function fill(id,list) {
+      const grid = $(id+"-list"), more = $(id+"-more");
+      $(id).replaceChildren(...list.map(f => new Option(f.id,f.id)));
+      grid.replaceChildren();
+      const keys = new Set();
+      const extra = [];
+      for (const f of list) {
+        const pixels = Math.min(f.width || Infinity,f.height || Infinity);
+        const quality = f.video ? (pixels === Infinity ? "Video" : pixels+"p") :
+          (f.bitrate ? Math.round(f.bitrate)+" kbps" : "Audio");
+        const label = [quality,f.language,f.fps>=50 && f.fps+" fps",f.range && f.range!=="SDR" && f.range].filter(Boolean).join(" · ");
+        const b = document.createElement("button");
+        const name = document.createElement("strong"), detail = document.createElement("small");
+        name.textContent = label;
+        detail.textContent = [f.ext.toUpperCase(),f.codec?.split(".")[0],f.size && "~"+size(f.size)].filter(Boolean).join(" · ");
+        b.append(name,detail);
+        b.title = "Track "+f.id;
+        b.setAttribute("aria-pressed",String(f.id === $(id).value));
+        b.onclick = () => {
+          $(id).value = f.id;
+          for (const el of grid.children) el.setAttribute("aria-pressed",String(el===b));
+          update();
+        };
+        if (keys.has(label) || keys.size >= 6) extra.push(b);
+        else {keys.add(label);grid.append(b);}
+      }
+      more.hidden = !extra.length;
+      more.textContent = "Show "+extra.length+" more formats";
+      more.onclick = () => {grid.append(...extra); more.hidden=true; extra[0]?.focus();};
     }
     function selectMode(i) {
       mode = i;
@@ -534,8 +577,15 @@
           if (!list.length) $("results").textContent = "No playable results. Try another search or paste the link.";
           for (const item of list) {
             const button = document.createElement("button");
-            button.style.cssText="display:block;width:100%;text-align:left;margin:8px 0;overflow-wrap:anywhere";
-            button.textContent = item.title + (item.creator ? " · "+item.creator : "");
+            button.className = "media";
+            const art = document.createElement("div"), copy = document.createElement("div");
+            art.className = "art";
+            artwork(art,item);
+            const title = document.createElement("strong"), creator = document.createElement("small");
+            title.textContent = item.title;
+            creator.textContent = item.creator;
+            copy.append(title,creator);
+            button.append(art,copy);
             button.onclick = () => {
               modeInput(false);
               $("url").value = item.url;
@@ -546,6 +596,7 @@
           return;
         }
         data = await api("/inspect", "POST", { url: input });
+        artwork($("cover"),data);
         $("title").textContent = data.title;
         $("channel").textContent = data.channel || "";
         $("choices").hidden = false;
