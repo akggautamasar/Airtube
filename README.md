@@ -159,3 +159,27 @@ sudo python3 deploy/import_cookies.py /path/to/cookies.txt
 ```
 
 Use `-` as the filename to read an export from standard input over SSH. This uses the same YouTube-only filtering as the website and replaces the saved session without restarting the application. Cookie values are passed on standard input and are never printed. Do not use `docker compose down -v` if you want to retain the saved session, since that removes the volume.
+
+## Instagram Stories
+
+Open an active Story and use Share → Copy link. Send it to the paired bot or use **Paste link** on the website for both video and photo Stories. A direct link looks like `https://www.instagram.com/stories/username/1234567890123456789/`. Short share links work when Instagram returns that single Story address. If the redirect fails, copy the full URL while viewing that Story in a browser.
+
+Airtube checks the item ID and prefers the highest accessible resolution. It skips missing items instead of downloading another Story or a video poster. Profiles, entire Story collections, Highlights and expired Stories are unsupported. Only save media you have permission to download.
+
+### Optional Instagram session
+
+Instagram can require sign-in even for public Stories. Only configure this on a trusted single-user server. Anyone with your Airtube login or access to the paired bot can request Stories visible to that account. Change any exposed Airtube password first. Never send a session file through Telegram, chat or GitHub.
+
+If needed, use your own Instagram-only Netscape cookies file stored privately on your device. From the device, replace USER@SERVER with your SSH destination and add your SSH key option if needed.
+
+```sh
+ssh USER@SERVER 'cd /opt/airtube && sudo docker compose exec -T airtube python -c "import app,sys; app.save_cookies(sys.stdin.buffer.read(), instagram=True)"' < "$HOME/instagram-cookies.txt"
+```
+
+The worker filters Instagram domains, keeps the file separately in its persistent volume and reads it on the next request. No restart is needed. To remove it, run this on the server in the Airtube directory.
+
+```sh
+sudo docker compose exec -T airtube python -c 'import app; (app.root / "instagram-cookies.txt").unlink(missing_ok=True)'
+```
+
+Instagram may still reject the server or expire a session. Removing the session does not revoke already prepared downloads or Telegram copies.

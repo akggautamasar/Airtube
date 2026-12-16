@@ -20,7 +20,7 @@ from music import Preferences, canonical_page
 from music_bot import MusicBot, Navigation, button
 from telegram_media import UPLOAD_LIMIT
 
-HELP = """Send one public link to save a video, Reel, audio track or direct image.
+HELP = """Send one public link to save a video, Reel, active Instagram Story (photo or video), audio track or direct image.
  /file link — original file as a document
  /720 link — prefer up to 720p
  /best link — highest available quality, including 4K or 8K

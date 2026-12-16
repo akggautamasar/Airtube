@@ -27,6 +27,7 @@ from yt_dlp.utils import DownloadError, sanitize_filename
 import catalog
 import media
 import music
+import stories
 from bot_choices import choose as choose_track
 
 password = os.environ["AIRTUBE_PASSWORD"].encode()
@@ -89,7 +90,9 @@ def download_error(exc):
     return "YouTube could not complete the request. Check video availability, server access and the yt-dlp version."
 
 
-def save_cookies(raw):
+def save_cookies(raw, *, instagram=False):
+    site = "instagram.com" if instagram else "youtube.com"
+    label = "Instagram" if instagram else "YouTube"
     try:
         text = raw.decode("utf-8-sig")
         if not text.startswith(("# Netscape HTTP Cookie File", "# HTTP Cookie File")):
@@ -113,9 +116,7 @@ def save_cookies(raw):
             if domain.startswith(".") != (subdomains == "TRUE"):
                 raise ValueError()
             domain = domain.lower()
-            if domain.lstrip(".") != "youtube.com" and not domain.endswith(
-                ".youtube.com"
-            ):
+            if domain.lstrip(".") != site and not domain.endswith("." + site):
                 continue
             expires = int(expiry) if expiry and int(expiry) else None
             selected.append(
@@ -143,7 +144,7 @@ def save_cookies(raw):
     except Exception:
         # Parser errors can contain session values. Do not expose their contents.
         raise CookieFileError(
-            "Choose a Netscape cookies.txt export containing YouTube cookies."
+            f"Choose a Netscape cookies.txt export containing {label} cookies."
         ) from None
     fd, temporary = tempfile.mkstemp(prefix="cookies-", dir=root)
     os.close(fd)
@@ -152,7 +153,10 @@ def save_cookies(raw):
         for cookie in selected:
             output.set_cookie(cookie)
         output.save(ignore_discard=True, ignore_expires=True)
-        os.replace(temporary, root / "youtube-cookies.txt")
+        os.replace(
+            temporary,
+            root / ("instagram-cookies.txt" if instagram else "youtube-cookies.txt"),
+        )
     finally:
         Path(temporary).unlink(missing_ok=True)
 
@@ -530,11 +534,16 @@ async def search(site: str, q: str):
 
 def resolve_link(link):
     parts = urlsplit(link)
-    if parts.hostname not in (
-        "instagram.com",
-        "www.instagram.com",
-        "m.instagram.com",
-    ) or not parts.path.startswith("/share/"):
+    if parts.scheme in ("http", "https") and parts.netloc.lower() in stories.HOSTS:
+        if story := stories.canonical(parts):
+            return story
+        if parts.path.startswith("/stories/"):
+            raise HTTPException(422, stories.GUIDE)
+    if (
+        parts.scheme not in ("http", "https")
+        or parts.netloc.lower() not in stories.HOSTS
+        or not parts.path.startswith("/share/")
+    ):
         return media_url(link)
     host = "www.instagram.com"
     for _ in range(4):
@@ -545,7 +554,7 @@ def resolve_link(link):
             connection.request(
                 "GET",
                 parts.path + ("?" + parts.query if parts.query else ""),
-                headers={"User-Agent": "Mozilla/5.0", "Accept": "text/html"},
+                headers=stories.share_headers(root / "instagram-cookies.txt"),
             )
             response = connection.getresponse()
             target = response.getheader("Location")
@@ -566,6 +575,13 @@ def resolve_link(link):
                 "m.instagram.com",
             ):
                 break
+            if parts.path.rstrip("/") == "/accounts/login":
+                next_url = parse_qs(parts.query).get("next", [""])[0]
+                parts = urlsplit(urljoin("https://" + host + "/", next_url))
+                if parts.netloc not in stories.HOSTS:
+                    break
+            if story := stories.canonical(parts):
+                return story
             if re.fullmatch(SITES["instagram.com"], parts.path):
                 return "https://" + host + parts.path
         except (OSError, ValueError, http.client.HTTPException):
@@ -574,7 +590,7 @@ def resolve_link(link):
             connection.close()
     raise HTTPException(
         422,
-        "Instagram could not open this share link. Open it in your browser and copy the full /reel/ or /p/ address.",
+        "Instagram could not open this share link. Open it in your browser and copy the full /stories/username/number/, /reel/ or /p/ address.",
     )
 
 
@@ -640,7 +656,17 @@ async def inspect(link: Link):
                 or media.direct_link(url)
                 or not listed_host(host)
             )
-            if recording:
+            if host in stories.HOSTS and urlsplit(url).path.startswith(
+                ("/stories/", "/share/")
+            ):
+                url = await asyncio.to_thread(resolve_link, url)
+            if host in stories.HOSTS and stories.canonical(urlsplit(url)):
+                info = await asyncio.to_thread(
+                    stories.inspect, url, root / "instagram-cookies.txt", link.photo
+                )
+                url = info["url"]
+                direct = True
+            elif recording:
                 info = recording
                 url = info["url"]
             elif direct:
