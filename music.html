@@ -1674,7 +1674,7 @@
           if (data.unavailable.length) notes.push("Unavailable right now · " + data.unavailable.join(", "));
           if (results.some((t) => t.restricted))
             notes.push(
-              "Find match looks for a version on YouTube Music or YouTube when JioSaavn restricts playback.",
+              "Find match searches YouTube Music or YouTube when no direct JioSaavn audio is available.",
             );
           if (source === "Audius") notes.push("Tracks with downloads enabled by the artist.");
           if (source === "Internet Archive")

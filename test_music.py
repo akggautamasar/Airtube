@@ -21,6 +21,7 @@ import telegram_media
 
 import app
 
+AAC_LINK = "https://aac.saavncdn.com/759/0123456789abcdef0123456789abcdef_320.mp4"
 SONG_ID = "K7pHpFNL"
 URL = music.SONG + SONG_ID
 TEST_TRACK = dict(title="Example", creator="An artist", source="JioSaavn", url=URL)
@@ -376,6 +377,33 @@ class Web(unittest.TestCase):
             catalog.quality(dict(codec_name="aac", bit_rate="159800")), "AAC · 160 kbps"
         )
 
+    def test_saavn_direct_link_and_catalogue(self):
+        result = self.client.get("/music/search", params={"q": AAC_LINK}).json()[
+            "tracks"
+        ][0]
+        self.assertEqual(result["source"], "JioSaavn")
+        self.assertEqual(result["quality"], "320 kbps")
+        self.assertEqual(app.track_url(AAC_LINK), AAC_LINK)
+        with patch.object(music, "api", side_effect=AssertionError):
+            scan = self.client.post("/inspect", json={"url": AAC_LINK}).json()
+            self.assertEqual(scan["formats"][0]["ext"], "m4a")
+            self.assertFalse(scan["formats"][0]["video"])
+            self.assertEqual(bot.source_label(AAC_LINK), "#JioSaavn")
+        row = dict(
+            id=SONG_ID, song="Track", media_url=AAC_LINK, is_drm=1, disabled="true"
+        )
+        self.assertFalse(music.remember_song(row)["restricted"])
+        for link in (
+            AAC_LINK.replace(".com/", ".com.evil/"),
+            AAC_LINK.replace("_320", "_96_p"),
+            AAC_LINK.replace("https", "http"),
+        ):
+            self.assertFalse(music.variants(dict(row, media_url=link)))
+        self.assertFalse(music.variants(dict(row, media_preview_url=AAC_LINK)))
+        invalid = self.root / "bad.m4a"
+        invalid.write_bytes(b"0000ftyp" + bytes(100))
+        self.assertFalse(music.playable_aac(invalid))
+
     def test_telegram_search_to_original_aac_upload(self):
         # Real authenticated API and FFmpeg. Mock only network boundaries.
         audio = self.root / "sample.m4a"
@@ -403,7 +431,10 @@ class Web(unittest.TestCase):
             duration="1",
             primary_artists="Test singer",
             perma_url="https://www.jiosaavn.com/song/demo/ABC123",
-            media_url="https://aac.saavncdn.com/demo_160.mp4",
+            media_url=AAC_LINK,
+            disabled="true",
+            disabled_text="Pro Only",
+            is_drm=1,
         )
         sent = []
 

@@ -96,6 +96,7 @@ def source_label(url):
         ("soundcloud.com", "SoundCloud"),
         ("jiosaavn-ap-it.vercel.app", "JioSaavn"),
         ("jiosaavn.com", "JioSaavn"),
+        ("aac.saavncdn.com", "JioSaavn"),
         ("api.audius.co", "Audius"),
         ("archive.org", "InternetArchive"),
         ("commons.wikimedia.org", "WikimediaCommons"),

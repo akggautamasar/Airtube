@@ -6,6 +6,7 @@ import http.client
 import json
 import os
 import re
+import subprocess
 import tempfile
 import threading
 import time
@@ -121,7 +122,20 @@ def canonical_page(value):
         return "https://www.jiosaavn.com" + parts.path.rstrip("/")
 
 
+def audio_rate(url):
+    """Only the exact public AAC file format supplied by AirSongs."""
+    if isinstance(url, str) and (
+        m := re.fullmatch(
+            r"https://aac[.]saavncdn[.]com/[0-9]{1,8}/[a-fA-F0-9]{32}_(320|256|192|160|128|96|64|48)[.]mp4",
+            url,
+        )
+    ):
+        return int(m[1])
+
+
 def song_id(url):
+    if audio_rate(url):
+        return url
     # Keep pre-upgrade references usable in the library and in browser queues.
     if url.startswith(SONG) and re.fullmatch(
         r"[\w-]{3,40}", url[len(SONG) :], re.ASCII
@@ -155,8 +169,12 @@ def restricted(row):
 
 
 def variants(row):
+    # The catalogue can label a listing Pro Only even when the API also
+    # supplies a public AAC file. Use only that exact link in this case.
     if restricted(row):
-        return {}
+        url = row.get("media_url")
+        rate = audio_rate(url)
+        return {url: rate} if rate and url != row.get("media_preview_url") else {}
     choices = {}
 
     def add(value, rate=None):
@@ -200,7 +218,7 @@ def remember_song(row):
         duration=catalog.seconds(row.get("duration")),
         thumbnail=cdn(row.get("image")),
         urls=urls,
-        restricted=restricted(row),
+        restricted=restricted(row) and not urls,
     )
     songs.store(key, item)
     if page:
@@ -257,7 +275,17 @@ def lookup_song(key, title=None):
 
 
 def resolve_song(key, title=None):
-    song = lookup_song(key, title)
+    if rate := audio_rate(key):
+        song = dict(
+            title="JioSaavn audio",
+            creator="JioSaavn",
+            thumbnail=None,
+            duration=None,
+            urls={key: rate},
+            restricted=False,
+        )
+    else:
+        song = lookup_song(key, title)
     if song["restricted"]:
         return {"match": song}
     available = song["urls"]
@@ -343,6 +371,41 @@ async def find_version(song, search, extract):
     return match
 
 
+def playable_aac(path):
+    # Require decodable AAC before accepting an MP4. Reject encrypted files,
+    # invalid containers and HTML error pages without changing the original bytes.
+    try:
+        result = subprocess.run(
+            [
+                "ffmpeg",
+                "-nostdin",
+                "-v",
+                "error",
+                "-xerror",
+                "-protocol_whitelist",
+                "file",
+                "-f",
+                "mov",
+                "-c:a",
+                "aac",
+                "-i",
+                str(path),
+                "-map",
+                "0:a:0",
+                "-frames:a",
+                "1",
+                "-f",
+                "s16le",
+                "pipe:1",
+            ],
+            capture_output=True,
+            timeout=10,
+        )
+        return result.returncode == 0 and bool(result.stdout)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
 def save_song(variants, directory, progress):
     """Some CDN hosts label AAC in an MP4 container as video/mp4 or binary."""
     output = directory / "media.m4a"
@@ -373,8 +436,9 @@ def save_song(variants, directory, progress):
                             )
                         )
                         block = res.read(256 * 1024)
-                    if size is None or stream.tell() == size:
-                        return output
+                    complete = size is None or stream.tell() == size
+                if complete and playable_aac(output):
+                    return output
         except (media.MediaError, OSError, http.client.HTTPException):
             continue
     raise media.MediaError("JioSaavn audio unavailable. Choose another source.")
@@ -416,6 +480,15 @@ class Search:
             self.slots.release()
 
     async def query(self, source, query, extract):
+        if rate := audio_rate(query):
+            track = Track(
+                url=query,
+                title="JioSaavn audio",
+                source="JioSaavn",
+                creator="JioSaavn",
+                quality=f"{rate} kbps",
+            )
+            return {"tracks": [track.model_dump()], "unavailable": []}
         key = (source, query.casefold())
         cached = self.cache.get(key)
         if cached and time.monotonic() - cached[0] < (
