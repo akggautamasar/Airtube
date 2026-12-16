@@ -153,6 +153,14 @@ def save_cookies(raw, *, instagram=False):
         for cookie in selected:
             output.set_cookie(cookie)
         output.save(ignore_discard=True, ignore_expires=True)
+        if instagram:
+            state = stories.session_state(Path(temporary))
+            if state != "saved":
+                raise CookieFileError(
+                    "Instagram login expired. Export again after signing in."
+                    if state == "expired"
+                    else "Missing Instagram login cookie. Export Instagram cookies while signed in."
+                )
         os.replace(
             temporary,
             root / ("instagram-cookies.txt" if instagram else "youtube-cookies.txt"),
@@ -261,7 +269,10 @@ async def update_library(edit: music.Edit):
 
 
 @app.get("/session")
-async def session_status():
+async def session_status(instagram: bool = False):
+    if instagram:
+        state = stories.session_state(root / "instagram-cookies.txt")
+        return {"configured": state == "saved", "state": state}
     return {"configured": (root / "youtube-cookies.txt").is_file()}
 
 
@@ -282,7 +293,7 @@ async def bot_status():
 
 
 @app.put("/session")
-async def upload_session(request: Request):
+async def upload_session(request: Request, instagram: bool = False):
     if request.headers.get("content-type", "").split(";")[0] != "text/plain":
         raise HTTPException(415, "Upload a text cookies file.")
     raw = bytearray()
@@ -294,17 +305,19 @@ async def upload_session(request: Request):
         raise HTTPException(409, "Wait for the current request to finish.")
     async with worker:
         try:
-            save_cookies(raw)
+            save_cookies(raw, instagram=instagram)
         except CookieFileError as exc:
             raise HTTPException(422, str(exc)) from None
     return {"configured": True}
 
 
 @app.delete("/session")
-async def delete_session():
+async def delete_session(instagram: bool = False):
     if worker.locked():
         raise HTTPException(409, "Wait for the current request to finish.")
-    (root / "youtube-cookies.txt").unlink(missing_ok=True)
+    (root / ("instagram-cookies.txt" if instagram else "youtube-cookies.txt")).unlink(
+        missing_ok=True
+    )
     return {"configured": False}
 
 

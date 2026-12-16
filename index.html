@@ -292,7 +292,7 @@ dialog::backdrop{background:#15163069;backdrop-filter:blur(3px)}
 .recent-row strong{display:block;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;font-size:14px}
 .recent-row a{padding:9px 12px;white-space:nowrap;color:#5041bf;font-size:13px}
 #session-card{background:transparent;box-shadow:none;border:none;padding:5px 0;color:#555f7c;font-size:14px}
-#session-panel[open]{background:white;padding:16px;border-radius:16px;border:1px solid #e0e4ef}
+#session-panel[open],#ig-panel[open]{background:white;padding:16px;border-radius:16px;border:1px solid #e0e4ef}
 #cover.photo{aspect-ratio:1}
 #cover.photo img{object-fit:contain;background:#f2f3fb}
 @media(max-width:600px){
@@ -333,7 +333,7 @@ dialog::backdrop{background:#15163069;backdrop-filter:blur(3px)}
     <div class="tools">
       <a id="music" href="/music"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M9 4v11a4 4 0 1 0 2 3V9l9-2v6a4 4 0 1 0 2 3V1Z"/></svg>Music</a>
       <a aria-label="Telegram" hidden id="telegram" target="_blank" rel="noreferrer"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M21 3.5 18 20c-.2 1-1 1.2-1.8.7l-5.4-4-2.6 2.5c-.3.3-.5.4-1 .4l.5-5.5L17.8 5.9c.5-.4-.1-.5-.5-.2L5 13.4l-5-1.6c-.9-.3-.9-.9.2-1.3l19.6-8c.9-.3 1.4.1 1.2 1Z"/></svg>Telegram</a>
-      <button id="settings" aria-label="YouTube session" title="YouTube session">
+      <button id="settings" aria-label="Session settings" title="Session settings">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M3 7h3m6 0h9M3 17h9m6 0h3"/><circle cx="9" cy="7" r="3"/><circle cx="15" cy="17" r="3"/></svg>
       </button>
     </div>
@@ -427,6 +427,23 @@ dialog::backdrop{background:#15163069;backdrop-filter:blur(3px)}
         <div id="files"></div>
     </section>
     <section id="session-card">
+      <details id="ig-panel">
+        <summary>Instagram session</summary>
+        <p>For Stories, choose a Netscape cookies.txt file from your own signed-in Instagram browser. Your website and paired bot will use it.</p>
+        <p>Keep the file private. Anyone with your Airtube login could access Stories through this account. Change any shared password first.</p>
+        <form id="ig-form">
+          <input
+            id="ig-file"
+            type="file"
+            accept=".txt,text/plain"
+            aria-label="Instagram cookies.txt"
+            required
+          />
+          <button id="ig-save" type="submit">Save session</button>
+        </form>
+        <p id="ig-state" role="status"></p>
+        <button id="ig-remove" hidden type="button">Remove saved session</button>
+      </details>
       <details id="session-panel">
         <summary>YouTube session</summary>
         <p>
@@ -551,24 +568,30 @@ function syncWorkspace(){
 syncWorkspace();
 document.addEventListener("visibilitychange",()=>{if(!document.hidden) syncWorkspace();});
 setInterval(()=>{if(!document.hidden) syncWorkspace();},60000);
-    function sessionState(saved) {
-      $("session-state").textContent = saved
+    function setupSession(prefix, fileInput, endpoint, instagram=false) {
+    const field = name => $(prefix+"-"+name);
+    function sessionState(saved, state) {
+      field("state").textContent = saved
         ? "Cookies saved on your server and used automatically for future downloads."
         : "No session saved.";
-      $("session-remove").hidden = !saved;
+      if (instagram) {
+        field("state").textContent = saved ? "Instagram login cookie saved. Access is checked when you open a Story."
+          : state === "expired" ? "Login expired. Upload a fresh file." : state === "invalid" ? "Incomplete login. Upload a fresh file." : "No Instagram session saved.";
+      }
+      field("remove").hidden = !saved && !["invalid","expired"].includes(state);
     }
-    $("session-form").onsubmit = async (event) => {
+    field("form").onsubmit = async (event) => {
       event.preventDefault();
-      const file = $("cookie-file").files[0];
+      const file = fileInput.files[0];
       if (!file) return;
       if (file.size > 256 * 1024) {
-        $("session-state").textContent =
+        field("state").textContent =
           "Cookie file must be smaller than 256 KB.";
         return;
       }
-      $("session-save").disabled = true;
+      field("save").disabled = true;
       try {
-        const response = await fetch("/session", {
+        const response = await fetch(endpoint, {
           method: "PUT",
           headers: { "Content-Type": "text/plain" },
           body: file,
@@ -576,26 +599,29 @@ setInterval(()=>{if(!document.hidden) syncWorkspace();},60000);
         const result = await response.json();
         if (!response.ok)
           throw Error(result.detail || "Unable to save session.");
-        sessionState(result.configured);
-        $("cookie-file").value = "";
+        sessionState(result.configured, result.state);
+        fileInput.value = "";
       } catch (error) {
-        $("session-state").textContent = error.message;
+        field("state").textContent = error.message;
       } finally {
-        $("session-save").disabled = false;
+        field("save").disabled = false;
       }
     };
-    $("session-remove").onclick = async () => {
+    field("remove").onclick = async () => {
       try {
-        sessionState((await api("/session", "DELETE")).configured);
+        sessionState((await api(endpoint, "DELETE")).configured);
       } catch (error) {
-        $("session-state").textContent = error.message;
+        field("state").textContent = error.message;
       }
     };
-    api("/session")
-      .then((result) => sessionState(result.configured))
+    api(endpoint)
+      .then((result) => sessionState(result.configured, result.state))
       .catch(() => {
-        $("session-state").textContent = "Unable to check saved session.";
+        field("state").textContent = "Unable to check saved session.";
       });
+    }
+    setupSession("session",$("cookie-file"),"/session");
+    setupSession("ig",$("ig-file"),"/session?instagram=true",true);
     function lock(value) {
       busy = value;
       $("find").disabled = value;
@@ -726,8 +752,9 @@ setInterval(()=>{if(!document.hidden) syncWorkspace();},60000);
       return /^(?:[\w-]+\.)+[a-z]{2,}\/\S+$/i.test(text) ? "https://"+text : "";
     }
     $("settings").onclick = () => {
+      $("ig-panel").open = true;
       $("session-panel").open = true;
-      $("session-panel").scrollIntoView({behavior:"smooth"});
+      $("ig-panel").scrollIntoView({behavior:"smooth"});
     };
     $("paste").onclick = async () => {
       if (busy) return;
@@ -805,6 +832,7 @@ setInterval(()=>{if(!document.hidden) syncWorkspace();},60000);
       } catch (e) {
         $("error").textContent = e.message;
         if (e.message.includes("verification")) $("session-panel").open = true;
+        if (e.message.includes("Instagram session")) $("ig-panel").open = true;
       } finally {
         lock(false);
         $("url").readOnly = false;
@@ -828,6 +856,7 @@ setInterval(()=>{if(!document.hidden) syncWorkspace();},60000);
         lock(false);
         $("error").textContent = e.message;
         if (e.message.includes("verification")) $("session-panel").open = true;
+        if (e.message.includes("Instagram session")) $("ig-panel").open = true;
       }
     };
     let transfer, exportFile;
@@ -985,6 +1014,7 @@ setInterval(()=>{if(!document.hidden) syncWorkspace();},60000);
       } catch (e) {
         $("error").textContent = e.message;
         if (e.message.includes("verification")) $("session-panel").open = true;
+        if (e.message.includes("Instagram session")) $("ig-panel").open = true;
       }
     };
     const last = localStorage.getItem("job");

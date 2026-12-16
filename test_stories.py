@@ -115,3 +115,41 @@ class Stories(unittest.TestCase):
         )
         with self.assertRaises(app.HTTPException):
             self.scan()
+
+    def test_session_panel(self):
+        from fastapi.testclient import TestClient
+
+        url = "/session?instagram=true"
+        headers = {"Content-Type": "text/plain"}
+        raw = "# Netscape HTTP Cookie File\n.instagram.com\tTRUE\t/\tTRUE\t0\tsessionid\tfake-login\n"
+        with TestClient(app.app) as client:
+            self.assertEqual(client.get(url).status_code, 401)
+            client.auth = ("air", app.password.decode())
+            self.assertEqual(client.get(url).json()["state"], "missing")
+            self.assertEqual(
+                client.put(url, content=raw, headers=headers).status_code, 200
+            )
+            self.assertFalse(client.get("/session").json()["configured"])
+            for bad in [
+                raw.replace("sessionid", "other"),
+                raw.replace("\t0\t", "\t123\t"),
+            ]:
+                result = client.put(url, content=bad, headers=headers)
+                self.assertEqual(result.status_code, 422)
+                self.assertNotIn("fake-login", result.text)
+            self.assertEqual(
+                client.get(url).json(), {"configured": True, "state": "saved"}
+            )
+            self.assertEqual(client.delete(url).status_code, 200)
+            self.assertEqual(client.get(url).json()["state"], "missing")
+
+    def test_missing_login_error(self):
+        with patch.object(
+            stories.SingleStory,
+            "extract",
+            side_effect=stories.ExtractorError("sensitive"),
+        ):
+            with self.assertRaises(app.HTTPException) as err:
+                self.scan()
+            self.assertIn("No Instagram session", err.exception.detail)
+            self.assertNotIn("sensitive", err.exception.detail)

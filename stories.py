@@ -25,6 +25,50 @@ def canonical(parts):
         return "https://www.instagram.com/stories/{}/{}/".format(*match.groups())
 
 
+def session_state(session):
+    if not session.is_file():
+        return "missing"
+    jar = YoutubeDLCookieJar()
+    try:
+        jar.load(str(session))
+    except (OSError, ValueError):
+        return "invalid"
+    state = "invalid"
+    for cookie in jar:
+        if (
+            cookie.name == "sessionid"
+            and cookie.value
+            and cookie.path == "/"
+            and cookie.domain.lstrip(".") in ("instagram.com", "www.instagram.com")
+        ):
+            if not cookie.is_expired():
+                return "saved"
+            state = "expired"
+    return state
+
+
+def failure(exc, session):
+    code = getattr(getattr(exc, "cause", None), "status", None)
+    if code == 429:
+        return "Instagram is limiting requests. Wait before retrying."
+    if isinstance(exc, (TimeoutError, ConnectionError)) or code in (500, 502, 503, 504):
+        return "Instagram did not respond normally. Try again later."
+    if code == 404:
+        return "Instagram could not find this Story. Copy a fresh link from an active Story."
+    state = session_state(session)
+    if state == "saved":
+        return (
+            "An Instagram session is saved, but Instagram did not return this Story. "
+            "Check the link in the same account, then refresh the Instagram session in Airtube settings if needed."
+        )
+    reason = {
+        "missing": "No Instagram session is saved.",
+        "invalid": "The saved Instagram session is incomplete.",
+        "expired": "The saved Instagram session has expired.",
+    }[state]
+    return f"Story lookup failed. {reason} Open Airtube settings → Instagram session and save a fresh export."
+
+
 def share_headers(session):
     # Only called for a fixed, first-party HTTPS origin. Never for CDN downloads.
     headers = {"User-Agent": "Mozilla/5.0", "Accept": "text/html"}
@@ -77,11 +121,8 @@ def lookup(url, session):
             AttributeError,
             ValueError,
             OSError,
-        ):
-            raise media.MediaError(
-                "Instagram could not load this Story. It may have expired or require sign-in. "
-                "Check access in Instagram and configure or refresh the server's Instagram session."
-            ) from None
+        ) as exc:
+            raise media.MediaError(failure(exc, session)) from None
         item = extractor.item
         if (
             not item
