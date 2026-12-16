@@ -24,6 +24,7 @@ from yt_dlp import YoutubeDL
 from yt_dlp.cookies import YoutubeDLCookieJar
 from yt_dlp.utils import DownloadError, sanitize_filename
 
+import catalog
 import media
 import music
 from bot_choices import choose as choose_track
@@ -238,7 +239,9 @@ async def library():
 
 
 def track_url(url):
-    return url if music.song_id(url) else media_url(url)
+    return music.canonical_page(url) or (
+        url if music.song_id(url) or catalog.supported(url) else media_url(url)
+    )
 
 
 @app.post("/music/library")
@@ -594,15 +597,52 @@ async def inspect(link: Link):
         host = urlsplit(url).hostname or ""
     except ValueError:
         raise HTTPException(422, "Invalid link.") from None
+    matched = None
+    recording = None
+    try:
+        if not link.photo and (song := music.song_id(url)):
+            hint = None
+            if url.startswith(music.SONG) and not music.songs.read(song):
+                hint = next(
+                    (
+                        track["title"]
+                        for songs in music.library(root).values()
+                        for track in songs
+                        if track["url"] == url
+                    ),
+                    None,
+                )
+            recording = await asyncio.to_thread(music.resolve_song, song, hint)
+            if "match" in recording:
+                matched = await music.find_version(
+                    recording["match"], music_search, search_media
+                )
+                url = media_url(matched["url"])
+                host = urlsplit(url).hostname
+                recording = None
+        elif not link.photo and catalog.supported(url):
+            recording = await asyncio.to_thread(catalog.inspect_track, url)
+    except media.MediaError as exc:
+        raise HTTPException(422, str(exc)) from None
+    except (ValueError, KeyError, TypeError, AttributeError):
+        raise HTTPException(
+            422, "This recording could not be verified. Try another source."
+        ) from None
     if worker.locked():
         raise HTTPException(
             409, "Another request is running. Try again when it finishes."
         )
     async with worker:
         try:
-            direct = link.photo or media.direct_link(url) or not listed_host(host)
-            if not link.photo and (song := music.song_id(url)):
-                info = await asyncio.to_thread(music.resolve_song, song)
+            direct = (
+                bool(recording)
+                or link.photo
+                or media.direct_link(url)
+                or not listed_host(host)
+            )
+            if recording:
+                info = recording
+                url = info["url"]
             elif direct:
                 info = await asyncio.to_thread(media.inspect_file, url, link.photo)
                 url = info["url"]
@@ -638,6 +678,7 @@ async def inspect(link: Link):
             rows={r["id"]: r for r in rows},
             mime=info["mime"] if direct else None,
             variants=info.get("variants") if direct else None,
+            matched_source=matched["source"] if matched else None,
             expires=time.monotonic() + 1800,
             inspected=time.monotonic(),
             info=None if direct else info,
@@ -646,6 +687,8 @@ async def inspect(link: Link):
             scans.pop(next(iter(scans)))
         return dict(
             scan=token,
+            matched_source=matched["source"] if matched else None,
+            matched_url=url if matched else None,
             title=title,
             channel=info.get("channel") or info.get("uploader"),
             formats=rows,
@@ -679,6 +722,8 @@ def download(job, url, selector, expected):
     directory = job["directory"]
     if job.get("variants"):
         output = music.save_song(job["variants"], directory, progress)
+    elif job.get("mime") == "audio/catalog":
+        output = catalog.save(url, directory, progress)
     elif job.get("mime"):
         output = media.save(url, directory, job["mime"], progress)
         if job["mime"].startswith("image/"):
@@ -713,7 +758,11 @@ def download(job, url, selector, expected):
         )
         output.unlink()
         output = audio.rename(directory / "media.m4a")
-    check_tracks(output, expected)
+    streams = check_tracks(output, expected)
+    if expected == {"audio"}:
+        job["quality"] = catalog.quality(
+            next(t for t in streams if t["codec_type"] == "audio")
+        )
     return output
 
 
@@ -769,17 +818,22 @@ def check_tracks(output, expected):
             "-v",
             "error",
             "-show_entries",
-            "stream=codec_type",
+            "stream=codec_type,codec_name,bit_rate,sample_rate:stream_disposition=attached_pic",
             "-of",
             "json",
             str(output),
         ],
         timeout=90,
     )
-    if not expected.issubset(
-        {s.get("codec_type") for s in json.loads(probe)["streams"]}
-    ):
+    streams = [
+        s
+        for s in json.loads(probe)["streams"]
+        if not s.get("disposition", {}).get("attached_pic")
+    ]
+    kinds = {s.get("codec_type") for s in streams}
+    if not expected.issubset(kinds) or (expected == {"audio"} and "video" in kinds):
         raise ValueError("The file is missing a requested track.")
+    return streams
 
 
 async def run(job, url, selector, expected):
@@ -855,6 +909,7 @@ async def start(choice: Choice):
         title=scan["title"],
         mime=scan.get("mime"),
         variants=scan.get("variants"),
+        matched_source=scan.get("matched_source"),
         audio_only=expected == {"audio"},
         extract_audio=choice.extract_audio,
         info=scan.get("info")
@@ -908,6 +963,8 @@ async def status(key: str):
             "size",
             "error",
             "ext",
+            "quality",
+            "matched_source",
         )
         if k in job
     }
@@ -979,6 +1036,8 @@ async def file(key: str, request: Request):
             {
                 "m4a": "audio/mp4",
                 "mp3": "audio/mpeg",
+                "flac": "audio/flac",
+                "wav": "audio/wav",
                 "webm": "audio/webm",
                 "ogg": "audio/ogg",
                 "opus": "audio/ogg",

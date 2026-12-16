@@ -1,6 +1,7 @@
 """Offline tests. Telegram, Saavn and extractor traffic never leaves the test."""
 
 import io
+import json
 import os
 import subprocess
 import tempfile
@@ -10,10 +11,12 @@ from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import Mock, patch
 
+import httpx
 from fastapi.testclient import TestClient
 
 import bot
 import bot_choices
+import catalog
 import music
 import telegram_media
 
@@ -33,6 +36,8 @@ class Web(unittest.TestCase):
             root=self.root, jobs={}, scans={}, music_search=music.Search()
         ).items():
             self.enterContext(patch.object(app, name, val))
+        self.enterContext(patch.object(music, "songs", catalog.Cache()))
+        self.enterContext(patch.object(catalog, "cache", catalog.Cache()))
         self.client = self.enterContext(TestClient(app.app))
         self.client.auth = ("air", app.password.decode())
 
@@ -93,7 +98,11 @@ class Web(unittest.TestCase):
         with patch.object(
             music,
             "api",
-            return_value={"id": SONG_ID, "media_url": "https://example.com/f.mp4"},
+            return_value={
+                "id": SONG_ID,
+                "song": "Test",
+                "media_url": "https://example.com/f.mp4",
+            },
         ):
             with self.assertRaisesRegex(ValueError, "No full audio"):
                 music.resolve_song(SONG_ID)
@@ -104,19 +113,17 @@ class Web(unittest.TestCase):
                 raise ValueError("Do not leak")
             return [dict(url=YOUTUBE, title="A song", duration=110)] * 2
 
-        hits = dict(
-            results=[
-                dict(
-                    id=SONG_ID,
-                    title="Love &amp; music",
-                    more_info=dict(
-                        singers="Singer", vlink="https://example.com/preview.mp3"
-                    ),
-                    images={"500x500": "https://c.saavncdn.com/p.jpg"},
-                ),
-                dict(id="???", title="Ignore"),
-            ]
-        )
+        hits = [
+            dict(
+                id=SONG_ID,
+                song="Love &amp; music",
+                singers="Singer",
+                media_preview_url="https://preview.saavncdn.com/preview.mp4",
+                media_url="https://aac.saavncdn.com/music_320.mp4",
+                image="https://c.saavncdn.com/p.jpg",
+            ),
+            dict(id="???", song="Ignore"),
+        ]
         with (
             patch.object(music, "api", return_value=hits) as provider,
             patch.object(app, "search_media", side_effect=extract),
@@ -127,7 +134,333 @@ class Web(unittest.TestCase):
                 self.assertEqual([r["url"] for r in data["tracks"]], [YOUTUBE, URL])
                 self.assertEqual(data["tracks"][1]["title"], "Love & music")
                 self.assertNotIn("preview", str(data))
-            provider.assert_called_once_with("/search", query="song")
+            provider.assert_called_once_with("/result/", query="song", page=1, limit=50)
+
+    def test_air_results_reused_without_guessing_quality_or_leaking_urls(self):
+        page = "https://www.jiosaavn.com/song/a-song/OfBJ6d3g"
+        row = dict(
+            id=SONG_ID,
+            song="A Song",
+            perma_url=page,
+            duration="210",
+            primary_artists="Singer",
+            media_url="https://aac.saavncdn.com/track_160.mp4",
+            **{"320kbps": "true"},
+        )
+        with patch.object(music, "api", return_value=[row]) as api:
+            result = self.client.get(
+                "/music/search", params={"q": "A Song", "source": "JioSaavn"}
+            ).json()["tracks"][0]
+            self.assertEqual(
+                (result["duration"], result["quality"], result["url"]),
+                (210, "160 kbps", page),
+            )
+            self.assertNotIn("track_160", str(result))
+            scan = self.client.post(
+                "/inspect", json={"url": page + "?tracking=unwanted"}
+            ).json()
+            self.assertEqual(scan["formats"][0]["bitrate"], 160)
+            self.assertEqual(app.scans[scan["scan"]]["variants"], [row["media_url"]])
+            api.assert_called_once_with("/result/", query="A Song", page=1, limit=50)
+        with (
+            patch.object(music, "songs", catalog.Cache()),
+            patch.object(music, "api", return_value=row) as by_link,
+        ):
+            self.assertEqual(music.resolve_song(page)["title"], "A Song")
+            by_link.assert_called_once_with("/song/", query=page)
+        self.assertFalse(
+            music.variants({"media_url": "https://preview.saavncdn.com/song.mp4"})
+        )
+        self.assertFalse(
+            music.variants({"media_url": "https://aac.saavncdn.com/song_96_p.mp4"})
+        )
+
+    def test_wrong_song_not_returned_after_restart(self):
+        wrong = dict(
+            song="Different",
+            id="other123",
+            media_url="https://aac.saavncdn.com/wrong.mp4",
+        )
+        right = dict(
+            song="Example", id=SONG_ID, media_url="https://aac.saavncdn.com/correct.mp4"
+        )
+        with patch.object(music, "api", return_value=[wrong]):
+            self.assertEqual(
+                self.client.post("/inspect", json={"url": URL}).status_code, 422
+            )
+        self.client.post(
+            "/music/library",
+            json=dict(action="add", name="Liked songs", track=TEST_TRACK),
+        )
+        with patch.object(music, "api", side_effect=[[wrong], [wrong, right]]):
+            self.assertEqual(
+                self.client.post("/inspect", json={"url": URL}).json()["title"],
+                "Example",
+            )
+
+    def test_restricted_listing_checks_artist_version_and_duration(self):
+        row = dict(
+            id=SONG_ID,
+            song="Example",
+            singers="Test Singer",
+            duration="213",
+            disabled="true",
+            is_drm=1,
+            media_url="https://aac.saavncdn.com/locked.mp4",
+        )
+        with patch.object(music, "api", return_value=[row]):
+            hit = music.saavn_search("Example")[0]
+        self.assertTrue(hit["restricted"])
+        self.assertFalse(music.songs.read(SONG_ID)["urls"])
+        track = dict(
+            title="Example", creator="Test Singer - Topic", duration=214, url=YOUTUBE
+        )
+        wrong = [
+            dict(track, title="Example cover", url=YOUTUBE[:-1] + "1"),
+            dict(track, creator="Other", url=YOUTUBE[:-1] + "2"),
+            dict(track, duration=250, url=YOUTUBE[:-1] + "3"),
+        ]
+        with (
+            patch.object(app, "search_media", return_value=wrong),
+            patch.object(app, "inspect_video") as inspect,
+        ):
+            self.assertEqual(
+                self.client.post("/inspect", json={"url": URL}).status_code, 422
+            )
+            inspect.assert_not_called()
+        info = dict(
+            title="Matched track",
+            formats=[dict(format_id="aac", acodec="aac", vcodec="none", ext="m4a")],
+        )
+        with (
+            patch.object(app, "music_search", music.Search()),
+            patch.object(app, "search_media", return_value=wrong + [track]),
+            patch.object(app, "inspect_video", return_value=info) as inspect,
+        ):
+            scan = self.client.post("/inspect", json={"url": URL}).json()
+            self.assertEqual(scan["matched_source"], "YouTube Music")
+            self.assertEqual(scan["matched_url"], YOUTUBE)
+            inspect.assert_called_once_with(YOUTUBE)
+            self.assertFalse(app.scans[scan["scan"]]["variants"])
+            self.assertIn("YouTube Music match", bot.caption(scan, URL, "ready"))
+
+    def test_audius_downloads_require_artist_permission(self):
+        row = dict(
+            id="abc45",
+            title="Track",
+            user={"name": "Artist"},
+            is_downloadable=True,
+            is_download_gated=False,
+            access={"download": True},
+            download={"url": "secret"},
+        )
+        with patch.object(
+            catalog,
+            "get_json",
+            return_value={
+                "data": [
+                    row,
+                    dict(row, id="bad", is_download_gated=True),
+                    dict(row, id="bad2", access={"download": False}),
+                    dict(row, id="bad3", is_downloadable=False),
+                ]
+            },
+        ):
+            tracks = self.client.get("/music/search?q=artist&source=Audius").json()[
+                "tracks"
+            ]
+        self.assertEqual(len(tracks), 1)
+        self.assertNotIn("secret", str(tracks))
+        self.assertEqual(
+            catalog.inspect_track(tracks[0]["url"])["url"],
+            catalog.AUDIUS + "/abc45/download?app_name=Airtube",
+        )
+        self.assertFalse(catalog.supported(catalog.AUDIUS + "/abc45?url=elsewhere"))
+
+    def test_archive_original_and_restricted_item(self):
+        meta = dict(
+            identifier="album",
+            mediatype="audio",
+            creator="Concert",
+            licenseurl="https://creativecommons.org/licenses/by/4.0/",
+        )
+        files = [
+            dict(name=name, size="1000", length="1:34")
+            for name in ("intro.mp3", "intro.flac", "../other.mp3", "unrelated.mp4")
+        ]
+        with patch.object(
+            catalog, "get_json", return_value=dict(metadata=meta, files=files)
+        ):
+            results = catalog.archive_album("album")
+            self.assertEqual(len(results), 1)
+            self.assertEqual(
+                (results[0]["quality"], results[0]["duration"]), ("FLAC", 94)
+            )
+            self.assertTrue(catalog.supported(results[0]["url"]))
+            self.assertEqual(
+                catalog.inspect_track(results[0]["url"])["url"],
+                "https://archive.org/download/album/intro.flac",
+            )
+            meta["access-restricted-item"] = "true"
+            self.assertEqual(catalog.archive_album("album"), [])
+
+    def test_commons_accepts_only_original_audio(self):
+        file = dict(
+            url="https://upload.wikimedia.org/wikipedia/commons/a/ab/audio.ogg?tracking=1",
+            size=5000,
+            mime="application/ogg",
+            duration=120,
+        )
+        row = dict(title="File:Test.ogg", pageid=123, ns=6, imageinfo=[file])
+        with patch.object(
+            catalog,
+            "get_json",
+            return_value={
+                "query": {
+                    "pages": [
+                        row,
+                        dict(
+                            row,
+                            pageid=456,
+                            imageinfo=[dict(file, url="https://example.com/a.ogg")],
+                        ),
+                        dict(row, pageid=789, imageinfo=[dict(file, height=100)]),
+                    ]
+                }
+            },
+        ):
+            found = catalog.commons_search("Test")
+            self.assertEqual(len(found), 1)
+            self.assertTrue(catalog.supported(found[0]["url"]))
+            self.assertNotIn("tracking", catalog.inspect_track(found[0]["url"])["url"])
+
+    def test_flac_preserved_and_quality_measured(self):
+        original = self.root / "test.flac"
+        subprocess.run(
+            [
+                "ffmpeg",
+                "-v",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=440:sample_rate=48000",
+                "-t",
+                "1",
+                str(original),
+            ],
+            check=True,
+        )
+        original_bytes = original.read_bytes()
+        url = "https://commons.wikimedia.org/?curid=301"
+        catalog.entry(
+            url,
+            "Tone",
+            "Test",
+            1,
+            None,
+            "https://upload.wikimedia.org/wikipedia/commons/03/tone.flac",
+            "flac",
+        )
+
+        @contextmanager
+        def fetch(url, timeout):
+            res = io.BytesIO(original_bytes)
+            res.length = len(original_bytes)
+            yield url, res
+
+        with patch.object(catalog.media, "fetch", side_effect=fetch):
+            key = self.client.post("/music/play", json={"url": url}).json()["id"]
+            for _ in range(200):
+                job = self.client.get("/jobs/" + key).json()
+                if job["state"] in ("Ready", "Failed"):
+                    break
+                time.sleep(0.02)
+            self.assertEqual(job["state"], "Ready", job)
+            self.assertEqual(job["quality"], "FLAC · 48 kHz")
+            self.assertEqual(
+                self.client.get("/jobs/" + key + "/file?play=1").content, original_bytes
+            )
+        self.assertEqual(
+            catalog.quality(dict(codec_name="aac", bit_rate="159800")), "AAC · 160 kbps"
+        )
+
+    def test_telegram_search_to_original_aac_upload(self):
+        # Real authenticated API and FFmpeg. Mock only network boundaries.
+        audio = self.root / "sample.m4a"
+        subprocess.run(
+            [
+                "ffmpeg",
+                "-v",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine",
+                "-t",
+                "1",
+                "-c:a",
+                "aac",
+                str(audio),
+            ],
+            check=True,
+        )
+        content = audio.read_bytes()
+        row = dict(
+            id=SONG_ID,
+            song="Demo track",
+            duration="1",
+            primary_artists="Test singer",
+            perma_url="https://www.jiosaavn.com/song/demo/ABC123",
+            media_url="https://aac.saavncdn.com/demo_160.mp4",
+        )
+        sent = []
+
+        def telegram(req):
+            sent.append(req)
+            return httpx.Response(200, json={"ok": True, "result": {"message_id": 1}})
+
+        @contextmanager
+        def fetch(url, timeout):
+            self.assertEqual(url, row["media_url"])
+            response = io.BytesIO(content)
+            response.length = len(content)
+            yield url, response
+
+        with (
+            httpx.Client(
+                base_url="https://telegram.test/",
+                transport=httpx.MockTransport(telegram),
+            ) as tg,
+            patch.object(music, "api", return_value=[row]) as api,
+            patch.object(music.media, "fetch", side_effect=fetch),
+        ):
+            b = bot.Bot(tg, self.client, 34, "https://example.org")
+            b.settings = music.Preferences(
+                mode="audio", source="JioSaavn", thumbnails=False
+            )
+            b.handle("Demo track")
+            button = json.loads(sent[-1].content)["reply_markup"]["inline_keyboard"][0][
+                0
+            ]
+            task = b.callback(
+                {
+                    "id": "callback",
+                    "from": {"id": 34},
+                    "data": button["callback_data"],
+                    "message": {"message_id": 1, "chat": {"id": 34, "type": "private"}},
+                },
+                False,
+            )
+            b.process(task)
+            uploads = [r for r in sent if r.url.path == "/sendAudio"]
+            self.assertEqual(len(uploads), 1)
+            self.assertIn(content, uploads[0].content)
+            self.assertIn(b"AAC", uploads[0].content)
+            self.assertNotIn(b"saavncdn.com", uploads[0].content)
+            api.assert_called_once_with(
+                "/result/", query="Demo track", page=1, limit=50
+            )
 
     def test_m4a_quality_fallback_range_and_replay(self):
         sample = self.root / "sample.m4a"
@@ -189,7 +522,7 @@ class Web(unittest.TestCase):
             self.assertEqual(
                 self.client.post("/music/play", json=dict(url=URL)).json()["id"], key
             )
-            provider.assert_called_once_with("/song", id=SONG_ID)
+            provider.assert_called_once_with("/song/", query=SONG_ID)
             self.assertTrue(
                 self.client.get(path + "/file")
                 .headers["content-disposition"]

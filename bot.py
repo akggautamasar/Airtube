@@ -16,7 +16,7 @@ import httpx
 
 import bot_choices as bc
 import telegram_media as tm
-from music import Preferences
+from music import Preferences, canonical_page
 from music_bot import MusicBot, Navigation, button
 from telegram_media import UPLOAD_LIMIT
 
@@ -95,6 +95,10 @@ def source_label(url):
         ("twitter.com", "X"),
         ("soundcloud.com", "SoundCloud"),
         ("jiosaavn-ap-it.vercel.app", "JioSaavn"),
+        ("jiosaavn.com", "JioSaavn"),
+        ("api.audius.co", "Audius"),
+        ("archive.org", "InternetArchive"),
+        ("commons.wikimedia.org", "WikimediaCommons"),
     ):
         if host == domain or host.endswith("." + domain):
             return "#" + name
@@ -105,6 +109,7 @@ def caption(scan, url, label):
     title = html.escape(scan["title"][:200])
     creator = (scan.get("channel") or "")[:64]
     # Keep signed media URLs, query strings and server credentials out of captions.
+    url = scan.get("matched_url") or url
     source = html.escape(source_label(url))
     page = urlsplit(url)
     if source == "#YouTube":
@@ -118,6 +123,8 @@ def caption(scan, url, label):
         r"/(?:reels?|p|tv)/[\w-]+/?", page.path
     ):
         title = f'<a href="https://www.instagram.com{page.path}">{title}</a>'
+    if scan.get("matched_source"):
+        source = html.escape(scan["matched_source"]) + " match · JioSaavn listing"
     if creator:
         source += " · " + html.escape(creator)
     return f"<b>{title}</b>\n{source}\n\n{html.escape(label)}"
@@ -133,6 +140,8 @@ def upload_label(upload):
     else:
         parts = ["📎 Original file"]
     parts.append(upload.ext.upper())
+    if upload.quality:
+        parts.append(upload.quality)
     if upload.duration:
         mins, sec = divmod(upload.duration, 60)
         hours, mins = divmod(mins, 60)
@@ -153,6 +162,7 @@ class Card:
         self.track = None
         self.next_track = None
         self.is_audio = False
+        self.lossless = None
         if origin and origin[0] in bot.pages:
             key, index = origin
             tracks = bot.pages[key][1]
@@ -201,6 +211,8 @@ class Card:
             buttons.append({"text": "720p", "callback_data": "720:" + self.token})
         rows = [buttons]
         if self.is_audio:
+            if self.lossless:
+                buttons[0]["text"] = "Original " + self.lossless
             if any(row["video"] for row in self.scan["formats"]):
                 buttons.append(button("Download video", "video:" + self.token))
             else:
@@ -211,6 +223,8 @@ class Card:
                     controls.append(button("Next track ›", self.next_track))
                 controls.append(button("+ Playlist", "save:" + self.token))
                 rows.append(controls)
+            if self.scan.get("matched_source") and (page := canonical_page(self.url)):
+                rows.append([{"text": "Open on JioSaavn", "url": page}])
         return {"inline_keyboard": rows}
 
     def begin(self):
@@ -358,6 +372,8 @@ class Card:
                     if source != self.track.get("source")
                 ][:2]
             ]
+        if page := canonical_page(self.url):
+            self.alternatives.append([{"text": "Open on JioSaavn", "url": page}])
         self.finish(message)
 
     def finish(self, message, path=None):
@@ -469,6 +485,7 @@ class Bot(MusicBot):
                     "id": media["file_id"],
                     "caption": data["caption"],
                     "path": path,
+                    "lossless": card.lossless,
                     "created": time.monotonic(),
                 }
                 while len(self.uploads) > 24:
@@ -479,6 +496,8 @@ class Bot(MusicBot):
         size = job["size"]
         ext = job["ext"].lower()
         original = command == "/file"
+        if card.is_audio and ext in ("flac", "wav"):
+            card.lossless = ext.upper()
         link_only = (
             f"📥 {size / 1e6:.1f} MB · Open the original in your browser and sign in."
         )
@@ -589,6 +608,7 @@ class Bot(MusicBot):
         if time.monotonic() - saved["created"] > 6 * 3600:
             self.uploads.pop(key, None)
             return False
+        card.lossless = saved.get("lossless")
         path = saved["path"]
         try:
             self.request(path.removesuffix("/file"))
@@ -625,7 +645,7 @@ class Bot(MusicBot):
             card.attach(scan, choice)
             self.remember(card)
             card.cache_key = (
-                *bc.cache_key(url, scan, choice, command),
+                *bc.cache_key(scan.get("matched_url") or url, scan, choice, command),
                 self.settings.thumbnails,
             )
             if card.can_audio or card.can_smaller or card.is_audio:

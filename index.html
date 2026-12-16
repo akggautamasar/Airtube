@@ -371,7 +371,7 @@ dialog::backdrop{background:#15163069;backdrop-filter:blur(3px)}
         <button type="button" aria-pressed="false"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="1.4"/><path d="m4 18 4-4 3 3 5-6 5 5"/></svg>Photo</button>
         <button type="button" aria-pressed="false"><svg viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>Search</button>
       </nav>
-      <div id="site-label" hidden><div id="providers" role="group" aria-label="Search site"><button aria-pressed="true">YouTube</button><button>SoundCloud</button><button>Bilibili</button><button>Niconico</button></div></div>
+      <div id="site-label" hidden><div id="providers" role="group" aria-label="Search site"><button aria-pressed="true">YouTube</button><button>JioSaavn</button><button>YouTube Music</button><button>SoundCloud</button><button>Audius</button><button>Internet Archive</button><button>Wikimedia Commons</button><button>Bilibili</button><button>Niconico</button></div></div>
       <form id="form"><div class="entry">
         <input type="text" required id="url" autocomplete="off" autocapitalize="none" spellcheck="false"
           aria-label="Media link or search terms" placeholder="Paste a media link" maxlength="2048"/>
@@ -391,7 +391,7 @@ dialog::backdrop{background:#15163069;backdrop-filter:blur(3px)}
     </section>
     <dialog id="catalogue">
       <div class="catalogue-top"><h2>Supported sites</h2><button id="close-sites" aria-label="Close">×</button></div>
-      <small>Paste a single public link from these sites. Search is available on four of them.</small>
+      <small>Paste a single public link or use Search for sites marked below. Audius and Commons are available through search.</small>
       <input id="filter" type="search" placeholder="Find a site" aria-label="Find a site"/>
       <div id="site-list"></div>
       <small>Other sites can work if they share direct HTTPS files or publish a media link in their page metadata. Try Photo for preview images.</small>
@@ -494,6 +494,7 @@ dialog::backdrop{background:#15163069;backdrop-filter:blur(3px)}
       return d;
     }
 const sites = {
+  JioSaavn:"jiosaavn.com","YouTube Music":"music.youtube.com",Audius:"api.audius.co","Wikimedia Commons":"commons.wikimedia.org",
   YouTube:"youtube.com",Instagram:"instagram.com",TikTok:"tiktok.com",Facebook:"facebook.com","X / Twitter":"x.com",Vimeo:"vimeo.com",Dailymotion:"dailymotion.com",SoundCloud:"soundcloud.com",Bilibili:"bilibili.com",Niconico:"nicovideo.jp",Twitch:"twitch.tv",Reddit:"reddit.com",Pinterest:"pinterest.com",TED:"ted.com",Rumble:"rumble.com",Streamable:"streamable.com",Bandcamp:"bandcamp.com",Mixcloud:"mixcloud.com",Imgur:"imgur.com",
   Bluesky:"bsky.app","Snapchat Spotlight":"snapchat.com",Likee:"likee.video",Tumblr:"tumblr.com","9GAG":"9gag.com",Coub:"coub.com",Flickr:"flickr.com",Audiomack:"audiomack.com",Newgrounds:"newgrounds.com","Internet Archive":"archive.org",Loom:"loom.com",Wistia:"wistia.com",Medal:"medal.tv",Kick:"kick.com",Odysee:"odysee.com",BitChute:"bitchute.com",ESPNcricinfo:"espncricinfo.com",VK:"vk.com",Odnoklassniki:"ok.ru",Kickstarter:"kickstarter.com"
 };
@@ -761,7 +762,9 @@ setInterval(()=>{if(!document.hidden) syncWorkspace();},60000);
         $("results").hidden = true;
         if (!/^https?:\/\//i.test(input)) {
           if (!searching) throw Error("Paste a supported link or tap Search.");
-          const list = await api("/search?site="+encodeURIComponent(provider)+"&q="+encodeURIComponent(input));
+          const found=await api("/music/search?source="+encodeURIComponent(provider)+"&q="+encodeURIComponent(input));
+          if(found.unavailable.length) throw Error("Source unavailable. Try another site.");
+          const list=found.tracks;
           $("results").replaceChildren();
           $("results").hidden = false;
           if (!list.length) $("results").textContent = "No playable results. Try another search or paste the link.";
@@ -773,7 +776,7 @@ setInterval(()=>{if(!document.hidden) syncWorkspace();},60000);
             artwork(art,item);
             const title = document.createElement("strong"), creator = document.createElement("small");
             title.textContent = item.title;
-            creator.textContent = item.creator;
+            creator.textContent = [item.creator, item.restricted?"Restricted · Find a YouTube match":item.quality].filter(Boolean).join(" · ");
             copy.append(title,creator);
             button.append(art,copy);
             button.onclick = () => {
@@ -788,7 +791,7 @@ setInterval(()=>{if(!document.hidden) syncWorkspace();},60000);
         data = await api("/inspect", "POST", { url: input, photo });
         artwork($("cover"),data);
         $("title").textContent = data.title;
-        $("channel").textContent = data.channel || "";
+        $("channel").textContent = [data.channel,data.matched_source?data.matched_source+" match":""].filter(Boolean).join(" · ");
         $("choices").hidden = false;
         const image=!!data.formats[0].photo;
         $("cover").classList.toggle("photo",image);

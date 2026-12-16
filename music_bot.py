@@ -40,7 +40,14 @@ def label(track, position):
         "SoundCloud": "SC",
         "Bilibili": "Bili",
         "Niconico": "Nico",
+        "Wikimedia Commons": "Wiki",
+        "Internet Archive": "Archive",
+        "Audius": "Audius",
     }.get(track.get("source"), "")
+    if track.get("restricted"):
+        tag += " ↗"
+    elif track.get("quality"):
+        tag += " " + track["quality"]
     return f"{position}. {tag} · {length}{name}{artist}"[:70]
 
 
@@ -112,7 +119,7 @@ class MusicBot:
                 back,
             ]
         elif tab == "sources":
-            text = "Search source\n\nAll mixes JioSaavn, YouTube and SoundCloud. Select any individual source to search it alone."
+            text = "Search source\n\nAll mixes JioSaavn, YouTube and SoundCloud. Select one source to search it alone. Try Internet Archive for FLAC, Audius for artist downloads and Commons for open recordings."
             buttons = [
                 button(("✓ " if source == prefs.source else "") + source, f"source:{i}")
                 for i, source in enumerate(SOURCES)
@@ -199,6 +206,8 @@ class MusicBot:
         mode = override or self.settings.mode
         subtitle = "Tap to get audio" if mode == "audio" else "Tap to choose quality"
         text = f"{title}\n{offset + 1}–{offset + len(self.results)} of {len(tracks)}  ·  {subtitle}"
+        if any(r.get("restricted") for r in self.results):
+            text += "\n↗ Restricted on JioSaavn. Tap to find a matching version on YouTube Music or YouTube."
         self.show_menu(text, rows, image=self.results[0].get("thumbnail"))
 
     def select_track(self, key, index, mode=None):

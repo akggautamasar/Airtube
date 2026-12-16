@@ -143,6 +143,12 @@ def menu(scan):
         options.append(
             Option("🎵 Audio only" + estimate(choice, scan), choice, "/audio")
         )
+    if not available and rows[0].get("ext") in ("flac", "wav"):
+        options.append(
+            Option(
+                "📎 Original " + rows[0]["ext"].upper(), choose(scan, "/file"), "/file"
+            )
+        )
     if available:
         choice = choose(scan, "/file")
         options.append(

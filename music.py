@@ -11,14 +11,16 @@ import threading
 import time
 from itertools import zip_longest
 from typing import Literal
+from urllib.parse import urlsplit
 
-import httpx
 from pydantic import BaseModel, Field
 
+import catalog
 import media
 
-SAAVN = "https://jiosaavn-ap-it.vercel.app"
-SONG = SAAVN + "/song?id="
+SAAVN = "https://airsongsapi.vercel.app"
+SONG = "https://jiosaavn-ap-it.vercel.app/song?id="
+songs = catalog.Cache()
 SOURCES = (
     "All",
     "JioSaavn",
@@ -27,6 +29,7 @@ SOURCES = (
     "SoundCloud",
     "Bilibili",
     "Niconico",
+    *catalog.PROVIDERS,
 )
 MIX = ("YouTube", "JioSaavn", "SoundCloud")
 
@@ -44,6 +47,8 @@ class Track(BaseModel):
     source: str = Field(default="", max_length=40)
     duration: float | None = Field(default=None, ge=0, le=604800)
     thumbnail: str | None = Field(default=None, max_length=2048)
+    quality: str | None = Field(default=None, max_length=24)
+    restricted: bool = False
 
 
 class Edit(BaseModel):
@@ -101,11 +106,28 @@ def library(root, edit=None):
     return lists
 
 
+def canonical_page(value):
+    if not isinstance(value, str):
+        return None
+    try:
+        parts = urlsplit(value)
+    except ValueError:
+        return None
+    if (
+        parts.scheme == "https"
+        and parts.netloc in ("jiosaavn.com", "www.jiosaavn.com")
+        and re.fullmatch(r"/song/[\w.%~-]+/[a-zA-Z0-9_,.-]{4,64}/?", parts.path)
+    ):
+        return "https://www.jiosaavn.com" + parts.path.rstrip("/")
+
+
 def song_id(url):
+    # Keep pre-upgrade references usable in the library and in browser queues.
     if url.startswith(SONG) and re.fullmatch(
         r"[\w-]{3,40}", url[len(SONG) :], re.ASCII
     ):
         return url[len(SONG) :]
+    return canonical_page(url)
 
 
 def cdn(url):
@@ -118,80 +140,137 @@ def cdn(url):
 
 
 def api(path, **params):
-    try:
-        with httpx.stream(
-            "GET", SAAVN + path, params=params, timeout=6, trust_env=False
-        ) as res:
-            res.raise_for_status()
-            body = bytearray()
-            for chunk in res.iter_bytes():
-                body.extend(chunk)
-                if len(body) > 1_000_000:
-                    raise ValueError
-            data = json.loads(body)
-            if isinstance(data, dict) and data.get("status") is True:
-                return data
-    except (httpx.HTTPError, ValueError):
-        pass
-    raise media.MediaError("JioSaavn is unavailable. Try another source.")
+    return catalog.get_json(SAAVN + path, params)
 
 
-def duration(value):
-    try:
-        parts = str(value).split(":")
-        if len(parts) <= 3:
-            return sum(int(n) * 60**i for i, n in enumerate(reversed(parts))) or None
-    except ValueError:
-        pass
+def restricted(row):
+    return any(
+        str(row.get(key)).lower() in ("1", "true") for key in ("disabled", "is_drm")
+    ) or (
+        "pro only"
+        in str(
+            row.get("disabled_text") or (row.get("rights") or {}).get("reason", "")
+        ).lower()
+    )
+
+
+def variants(row):
+    if restricted(row):
+        return {}
+    choices = {}
+
+    def add(value, rate=None):
+        if not cdn(value) or value == row.get("media_preview_url"):
+            return
+        parts = urlsplit(value)
+        if (
+            (parts.hostname or "").startswith("preview.")
+            or not re.search(r"\.(?:mp4|m4a)$", parts.path, re.I)
+            or "_p." in parts.path
+        ):
+            return
+        suffix = re.search(r"_(320|256|192|160|128|96|64|48)\.", parts.path)
+        choices[value] = int(suffix[1]) if suffix else rate
+
+    add(row.get("media_url"))
+    for n in (320, 256, 192, 160, 128, 96, 64, 48):
+        add((row.get("media_urls") or {}).get(f"{n}_KBPS"), n)
+    return dict(sorted(choices.items(), key=lambda pair: pair[1] or 0, reverse=True))
+
+
+def remember_song(row):
+    key = str(row.get("id") or "")
+    if not re.fullmatch(r"[\w-]{3,40}", key, re.ASCII) or not row.get("song"):
+        return
+    # Retain only the fields needed for this recording. No session data, lyrics or encrypted fields.
+    page = canonical_page(row.get("perma_url"))
+    urls = variants(row)
+    item = dict(
+        id=key,
+        page=page,
+        title=html.unescape(str(row["song"]))[:240],
+        creator=html.unescape(
+            str(
+                row.get("singers")
+                or row.get("primary_artists")
+                or row.get("album")
+                or ""
+            )
+        )[:180],
+        duration=catalog.seconds(row.get("duration")),
+        thumbnail=cdn(row.get("image")),
+        urls=urls,
+        restricted=restricted(row),
+    )
+    songs.store(key, item)
+    if page:
+        songs.store(page, item)
+    return item
 
 
 def saavn_search(query):
+    # AirSongs returns the playable link with each result. Never fabricate a 320k URL.
+    raw = api("/result/", query=query, page=1, limit=50)
+    if not isinstance(raw, list):
+        raise media.MediaError("JioSaavn search unavailable.")
     results = []
-    for row in api("/search", query=query).get("results") or []:
-        if not isinstance(row, dict):
+    for row in raw[:50]:
+        if not isinstance(row, dict) or not (song := remember_song(row)):
             continue
-        url = SONG + str(row.get("id") or "")
-        if not song_id(url) or not row.get("title"):
-            continue
-        more = row.get("more_info") or {}
+        rate = next(iter(song["urls"].values()), None)
         results.append(
             dict(
-                url=url,
-                title=html.unescape(row["title"])[:260],
-                creator=html.unescape(more.get("singers") or row.get("album") or "")[
-                    :180
-                ],
-                duration=duration(row.get("duration")),
-                thumbnail=cdn((row.get("images") or {}).get("500x500"))
-                or cdn(row.get("image")),
+                url=song["page"] or SONG + song["id"],
+                title=song["title"],
+                creator=song["creator"],
+                thumbnail=song["thumbnail"],
+                duration=song["duration"],
+                restricted=song["restricted"],
+                quality=f"{rate} kbps" if rate else None,
             )
         )
     return results
 
 
-def resolve_song(key):
-    data = api("/song", id=key)
-    if data.get("id") != key:
-        raise media.MediaError("The song could not be verified.")
-    links = data.get("media_urls") or {}
-    variants = [(n, cdn(links.get(f"{n}_KBPS"))) for n in (320, 160, 96, 64, 48)]
-    variants.append((None, cdn(data.get("media_url"))))
-    available = {}
-    for rate, url in variants:
-        if url:
-            available.setdefault(url, rate)
+def lookup_song(key, title=None):
+    if item := songs.read(key):
+        return item
+    raw = api("/song/", query=key)
+    rows = raw if isinstance(raw, list) else [raw]
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        page = canonical_page(row.get("perma_url"))
+        if key != page and key != str(row.get("id")):
+            continue
+        if song := remember_song(row):
+            return song
+    # Older playlists stored only an ID. The by-ID route sometimes returns
+    # an unrelated result. A title lookup is safe only on an exact ID match.
+    if title and not canonical_page(key):
+        saavn_search(title)
+        if found := songs.read(key):
+            return found
+    raise media.MediaError(
+        "AirSongs returned a different or missing recording. Search the title again."
+    )
+
+
+def resolve_song(key, title=None):
+    song = lookup_song(key, title)
+    if song["restricted"]:
+        return {"match": song}
+    available = song["urls"]
     if not available:
         raise media.MediaError("No full audio available. Try a different source.")
     return dict(
         url=next(iter(available)),
         variants=list(available),
         mime="audio/mp4",
-        title=html.unescape(data.get("song") or key)[:200],
-        channel=html.unescape(data.get("singers") or data.get("primary_artists") or "")[
-            :180
-        ],
-        thumbnail=cdn(data.get("image")),
-        duration=duration(data.get("duration")),
+        title=song["title"],
+        channel=song["creator"],
+        duration=song["duration"],
+        thumbnail=song["thumbnail"],
         rows=[
             dict(
                 id="original",
@@ -205,6 +284,63 @@ def resolve_song(key):
             )
         ],
     )
+
+
+def recording_match(song, tracks):
+    """Only accept a close public match. A title alone is insufficient."""
+
+    def words(value):
+        return set(re.findall(r"[\w\u0900-\u097f]+", value.casefold()))
+
+    title = words(re.split(r"\s*[\[(]from\b", song["title"], flags=re.I)[0])
+    artist = words(song["creator"].split(",")[0])
+    if not title or not artist or not song["duration"]:
+        return
+    versions = {
+        "cover",
+        "reprise",
+        "slowed",
+        "sped",
+        "remix",
+        "karaoke",
+        "live",
+        "instrumental",
+        "lofi",
+        "mashup",
+        "acoustic",
+        "unplugged",
+        "nightcore",
+        "reverb",
+        "teaser",
+        "shorts",
+    }
+    fits = []
+    for track in tracks:
+        if not track.get("duration"):
+            continue
+        name = words(track["title"])
+        distance = abs(track["duration"] - song["duration"])
+        if (
+            title <= name
+            and artist <= name | words(track.get("creator") or "")
+            and versions & title == versions & name
+            and distance <= min(8, max(2, song["duration"] * 0.025))
+        ):
+            fits.append((distance, track))
+    return min(fits, key=lambda pair: pair[0])[1] if fits else None
+
+
+async def find_version(song, search, extract):
+    query = (song["title"] + " " + song["creator"].split(",")[0]).strip()[:150]
+    batches = await asyncio.gather(
+        *(search.query(site, query, extract) for site in ("YouTube Music", "YouTube"))
+    )
+    match = recording_match(song, [t for batch in batches for t in batch["tracks"]])
+    if not match:
+        raise media.MediaError(
+            "JioSaavn restricts this track. No close public match found. Choose another version."
+        )
+    return match
 
 
 def save_song(variants, directory, progress):
@@ -255,11 +391,12 @@ class Search:
         if not self.slots.acquire(blocking=False):
             return None
         try:
-            raw = (
-                saavn_search(query)
-                if provider == "JioSaavn"
-                else extract(provider, query, 16)
-            )
+            if provider == "JioSaavn":
+                raw = saavn_search(query)
+            elif provider in catalog.PROVIDERS:
+                raw = catalog.PROVIDERS[provider](query)
+            else:
+                raw = extract(provider, query, 16)
             rows = []
             for row in raw[:16]:
                 track = dict(row, source=provider)
@@ -281,7 +418,9 @@ class Search:
     async def query(self, source, query, extract):
         key = (source, query.casefold())
         cached = self.cache.get(key)
-        if cached and time.monotonic() - cached[0] < 180:
+        if cached and time.monotonic() - cached[0] < (
+            12 if cached[1]["unavailable"] else 180
+        ):
             return cached[1]
         providers = MIX if source == "All" else (source,)
 
@@ -289,7 +428,11 @@ class Search:
             try:
                 return await asyncio.wait_for(
                     asyncio.to_thread(self.lookup, provider, query, extract),
-                    timeout=6 if source == "All" else 12,
+                    timeout=12
+                    if source == "All"
+                    else 28
+                    if source == "Internet Archive"
+                    else 16,
                 )
             except asyncio.TimeoutError:
                 return None
@@ -305,7 +448,7 @@ class Search:
                 )
                 if any(t.result() for t in done):
                     if pending:
-                        await asyncio.wait(pending, timeout=1.25)
+                        await asyncio.wait(pending, timeout=3.0)
                     break
             batches = [t.result() if t.done() else None for t in tasks]
         finally:

@@ -1013,11 +1013,14 @@
           maxlength="150"
         />
         <select id="source" aria-label="Search source">
-          <option value="All">All sources</option>
+          <option value="All">Top sources</option>
           <option>JioSaavn</option>
           <option>YouTube Music</option>
           <option>YouTube</option>
           <option>SoundCloud</option>
+          <option>Audius</option>
+          <option>Internet Archive</option>
+          <option>Wikimedia Commons</option>
           <option>Bilibili</option>
           <option>Niconico</option>
         </select>
@@ -1473,7 +1476,16 @@
           $("options").append(el("small", "", error));
           if (queue.length > 1) option("Play next track", "next", () => step(1));
         }
-        for (const src of ["YouTube", "YouTube Music", "SoundCloud", "JioSaavn"]) {
+        originalPage(t);
+        for (const src of [
+          "YouTube",
+          "YouTube Music",
+          "SoundCloud",
+          "JioSaavn",
+          "Audius",
+          "Internet Archive",
+          "Wikimedia Commons",
+        ]) {
           if (src === t.source) continue;
           option("Search " + src, "search", () => {
             $("source").value = src;
@@ -1481,9 +1493,24 @@
           });
         }
       }
+      function originalPage(t) {
+        if (
+          !t.url.startsWith("https://www.jiosaavn.com/song/") &&
+          !t.url.startsWith("https://archive.org/details/") &&
+          !t.url.startsWith("https://commons.wikimedia.org/?curid=")
+        )
+          return;
+        const link = el("a", "dialogAction", "Open on " + t.source + " ↗");
+        link.href = t.url.split("#")[0];
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+        $("options").append(link);
+      }
       function trackMenu(t, i) {
         if (!t) return;
         promptBox(t.title);
+        if (t.url === current()?.url && playingInfo) $("options").append(el("small", "", playingInfo));
+        originalPage(t);
         option("Play next", "next", () => addQueue(t, true));
         option("Add to queue", "queue", () => addQueue(t, false));
         option(liked(t) ? "Remove from liked songs" : "Like song", "heart", () => toggleLike(t));
@@ -1591,7 +1618,13 @@
           overlay.append(icon("play"));
           img.append(overlay);
           const info = el("span", "meta"),
-            creator = el("small", "ell", track.creator || track.source);
+            creator = el(
+              "small",
+              "ell",
+              [track.restricted ? "Find match" : track.quality, track.creator || track.source]
+                .filter(Boolean)
+                .join(" · "),
+            );
           const detail = [track.creator ? track.source : "", track.duration ? clock(track.duration) : ""]
             .filter(Boolean)
             .join(" · ");
@@ -1637,9 +1670,18 @@
           );
           if (controller.signal.aborted) return;
           results = data.tracks;
-          $("sub").textContent = data.unavailable.length
-            ? "Unavailable right now · " + data.unavailable.join(", ")
-            : "";
+          const notes = [];
+          if (data.unavailable.length) notes.push("Unavailable right now · " + data.unavailable.join(", "));
+          if (results.some((t) => t.restricted))
+            notes.push(
+              "Find match looks for a version on YouTube Music or YouTube when JioSaavn restricts playback.",
+            );
+          if (source === "Audius") notes.push("Tracks with downloads enabled by the artist.");
+          if (source === "Internet Archive")
+            notes.push("Open recordings. FLAC and WAV take priority when available.");
+          if (source === "Wikimedia Commons")
+            notes.push("Original recordings. Check the source page for attribution and license details.");
+          $("sub").textContent = notes.join(" ");
           render();
           if (autoplay && results.length) startQueue(results, 0);
         } catch (e) {
@@ -1649,7 +1691,9 @@
         }
       }
 
+      let playingInfo = "";
       function now() {
+        playingInfo = "";
         const t = current();
         const box = cover(t);
         box.id = "artwork";
@@ -1730,12 +1774,21 @@
             const job = await api("/jobs/" + id, null, signal);
             if (signal.aborted) return;
             if (job.state === "Failed") throw Error(job.error || "Source unavailable");
-            if (job.state === "Ready") break;
+            if (job.state === "Ready") {
+              playingInfo = [
+                job.matched_source ? job.matched_source + " match" : track.source,
+                job.quality || job.ext?.toUpperCase(),
+              ]
+                .filter(Boolean)
+                .join(" · ");
+              if (job.matched_source) notify("Playing a match from " + job.matched_source);
+              break;
+            }
             $("artist").textContent = job.state + (job.percent != null ? " · " + job.percent + "%" : "…");
             await wait(550);
           }
           pending = null;
-          $("artist").textContent = track.creator || track.source;
+          $("artist").textContent = playingInfo || track.creator || track.source;
           $("download").href = "/jobs/" + id + "/file";
           $("download").hidden = false;
           audio.src = $("download").href + "?play=1";
@@ -1840,7 +1893,7 @@
         historyList = [t, ...historyList.filter((s) => s.url !== t.url)].slice(0, 60);
         store("history", historyList);
         if (view === "history") loadCollection();
-        $("artist").textContent = t.creator || t.source;
+        $("artist").textContent = playingInfo || t.creator || t.source;
       };
       audio.onerror = () => {
         if (audio.hasAttribute("src")) {

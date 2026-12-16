@@ -8,6 +8,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
+import catalog
 import media
 
 UPLOAD_LIMIT = 49_000_000
@@ -50,6 +51,7 @@ class Upload:
     duration: int = 0
     width: int = 0
     height: int = 0
+    quality: str = ""
 
 
 def inspect(path):
@@ -60,7 +62,7 @@ def inspect(path):
             "error",
             *ALLOWED_INPUT,
             "-show_entries",
-            "stream=index,codec_name,codec_type,width,height,pix_fmt,channels:stream_disposition=attached_pic:stream_side_data=rotation:format=duration",
+            "stream=index,codec_name,codec_type,bit_rate,sample_rate,width,height,pix_fmt,channels:stream_disposition=attached_pic:stream_side_data=rotation:format=duration",
             "-of",
             "json",
             str(path),
@@ -161,6 +163,7 @@ def prepare(source, ext, cancelled, progress, *, allow_conversion=True):
                 ext,
                 "audio/mpeg" if ext == "mp3" else "audio/mp4",
                 duration,
+                quality=catalog.quality(audio),
             )
         if seconds > 2700:
             raise Unsuitable
@@ -177,7 +180,14 @@ def prepare(source, ext, cancelled, progress, *, allow_conversion=True):
         _, sound, length = inspect(output)
         if not sound or (seconds and length + 1 < seconds):
             raise Unsuitable
-        return Upload(output, "audio", "m4a", "audio/mp4", round(length))
+        return Upload(
+            output,
+            "audio",
+            "m4a",
+            "audio/mp4",
+            round(length),
+            quality=catalog.quality(sound),
+        )
 
     output = source.with_name("play.mp4")
     copy = (
