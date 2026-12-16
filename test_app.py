@@ -1,4 +1,3 @@
-import os
 import subprocess
 import tempfile
 import threading
@@ -10,7 +9,6 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
-os.environ["AIRTUBE_PASSWORD"] = "testing-only-password"
 import app
 
 
@@ -78,8 +76,7 @@ class TestAirtube(unittest.TestCase):
                 patch.object(app.media, "public_addresses", return_value=[]),
                 TestClient(app.app) as c,
             ):
-                self.assertEqual(c.get("/").status_code, 401)
-                c.auth = ("air", os.environ["AIRTUBE_PASSWORD"])
+                self.assertNotIn("www-authenticate",c.get("/").headers)
                 self.assertEqual(c.get("/").status_code, 200)
                 self.assertEqual(
                     c.post(

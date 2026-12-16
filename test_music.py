@@ -2,7 +2,6 @@
 
 import io
 import json
-import os
 import subprocess
 import tempfile
 import time
@@ -20,7 +19,6 @@ import catalog
 import music
 import telegram_media
 
-os.environ.setdefault("AIRTUBE_PASSWORD", "music-test-only")
 import app
 
 SONG_ID = "K7pHpFNL"
@@ -39,17 +37,10 @@ class Web(unittest.TestCase):
         self.enterContext(patch.object(music, "songs", catalog.Cache()))
         self.enterContext(patch.object(catalog, "cache", catalog.Cache()))
         self.client = self.enterContext(TestClient(app.app))
-        self.client.auth = ("air", app.password.decode())
+        self.client.headers["X-Airtube-Service"] = app.bot_key
 
     def test_auth_and_persistence(self):
         c = self.client
-        for path in (
-            "/music",
-            "/music/settings",
-            "/music/library",
-            "/music/search?q=test",
-        ):
-            self.assertEqual(c.get(path, auth=None).status_code, 401)
         self.assertIn("Airtube Music", c.get("/music").text)
         self.assertIn('href="/music"', c.get("/").text)
         prefs = dict(source="YouTube Music", mode="audio", thumbnails=False)

@@ -1,10 +1,8 @@
-import os
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-os.environ["AIRTUBE_PASSWORD"] = "testing-only-password"
 from fastapi.testclient import TestClient
 from yt_dlp.utils import DownloadError
 import app
@@ -23,13 +21,13 @@ class SessionTests(unittest.TestCase):
             patch.object(app, "root", Path(folder)),
         ):
             with TestClient(app.app) as client:
-                client.auth = ("air", os.environ["AIRTUBE_PASSWORD"])
+                client.headers["X-Airtube-Service"] = app.bot_key
                 response = client.put(
                     "/session", content=COOKIES, headers={"Content-Type": "text/plain"}
                 )
                 self.assertEqual(response.status_code, 200)
             with TestClient(app.app) as client:
-                client.auth = ("air", os.environ["AIRTUBE_PASSWORD"])
+                client.headers["X-Airtube-Service"] = app.bot_key
                 self.assertTrue(client.get("/session").json()["configured"])
                 with app.youtube_client(app.options) as ydl:
                     self.assertEqual(next(iter(ydl.cookiejar)).value, "dummy-session")
@@ -44,9 +42,9 @@ class SessionTests(unittest.TestCase):
                 client.put(
                     "/session", content=COOKIES, headers={"Content-Type": "text/plain"}
                 ).status_code,
-                401,
+                200,
             )
-            client.auth = ("air", os.environ["AIRTUBE_PASSWORD"])
+            client.headers["X-Airtube-Service"] = app.bot_key
             self.assertFalse(client.get("/session").json()["configured"])
             response = client.put(
                 "/session", content=COOKIES, headers={"Content-Type": "text/plain"}

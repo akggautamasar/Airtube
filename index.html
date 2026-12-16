@@ -429,8 +429,8 @@ dialog::backdrop{background:#15163069;backdrop-filter:blur(3px)}
     <section id="session-card">
       <details id="ig-panel">
         <summary>Instagram session</summary>
-        <p>For Stories, choose a Netscape cookies.txt file from your own signed-in Instagram browser. Your website and paired bot will use it.</p>
-        <p>Keep the file private. Anyone with your Airtube login could access Stories through this account. Change any shared password first.</p>
+        <p>For Stories, choose a Netscape cookies.txt file from your own signed-in Instagram browser. This session is saved on the server for this browser.</p>
+        <p>Keep the file private. Only upload to a server you trust. Remove the session before clearing browser data.</p>
         <form id="ig-form">
           <input
             id="ig-file"
@@ -572,7 +572,7 @@ setInterval(()=>{if(!document.hidden) syncWorkspace();},60000);
     const field = name => $(prefix+"-"+name);
     function sessionState(saved, state) {
       field("state").textContent = saved
-        ? "Cookies saved on your server and used automatically for future downloads."
+        ? "Saved on the server for this browser. Remove before clearing browser data."
         : "No session saved.";
       if (instagram) {
         field("state").textContent = saved ? "Instagram login cookie saved. Access is checked when you open a Story."

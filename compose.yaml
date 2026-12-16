@@ -7,8 +7,9 @@ services:
       - "127.0.0.1:18120:8080"
     volumes:
       - cache:/home/node/downloads
+      - service:/home/node/service
     environment:
-      AIRTUBE_PASSWORD: ${AIRTUBE_PASSWORD:?Set AIRTUBE_PASSWORD in .env}
+      AIRTUBE_SERVICE_DIR: /home/node/service
       CACHE_DIR: /home/node/downloads
     mem_limit: 2g
     pids_limit: 128
@@ -16,6 +17,8 @@ services:
     profiles: ["telegram"]
     build: .
     command: ["python", "bot.py"]
+    volumes:
+      - service:/home/node/service:ro
     depends_on: [airtube]
     restart: unless-stopped
     init: true
@@ -23,8 +26,9 @@ services:
       - path: .telegram.env
         required: false
     environment:
-      AIRTUBE_PASSWORD: ${AIRTUBE_PASSWORD:?Set AIRTUBE_PASSWORD in .env}
+      AIRTUBE_SERVICE_DIR: /home/node/service
     mem_limit: 768m
     pids_limit: 32
 volumes:
   cache:
+  service:

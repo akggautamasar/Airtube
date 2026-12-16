@@ -6,11 +6,8 @@ if [[ ! "$hostname" =~ ^[a-zA-Z0-9]([a-zA-Z0-9.-]*[a-zA-Z0-9])?$ ]] || [[ "$host
     echo 'Usage: bash deploy/public.sh airtube.example.com'
     exit 1
 fi
-# Never source .env as shell code or print its credentials.
-if [[ ! -f .env ]] || ! grep -q '^AIRTUBE_PASSWORD=.' .env; then
-    echo 'Existing .env with AIRTUBE_PASSWORD is required.'
-    exit 1
-fi
+umask 077
+touch .env
 if [[ $(id -u) == 0 ]]; then
     docker_command=(docker)
 else
@@ -28,7 +25,7 @@ for port in 80 443; do
         fi
     fi
 done
-# Preserve the password and all other environment settings.
+# Preserve other environment settings.
 if grep -q '^AIRTUBE_HOST=' .env; then
     sed -i "s/^AIRTUBE_HOST=.*/AIRTUBE_HOST=$hostname/" .env
 else
@@ -43,8 +40,8 @@ echo 'Check certificate issuance with sudo docker compose -f compose.yaml -f com
 # This deliberately verifies the public DNS, network path and certificate.
 # Certificate issuance can take longer. A failure leaves services running.
 if result=$(curl --retry 6 --retry-delay 5 --retry-all-errors --max-time 10 --silent --output /dev/null --write-out '%{http_code}' "https://$hostname/"); then
-    if [[ "$result" == 401 ]]; then
-        echo 'HTTPS verified. Open the public address and sign in as air with your existing password.'
+    if [[ "$result" == 200 ]]; then
+        echo 'HTTPS verified. Open the public address without signing in.'
     else
         echo "Public HTTPS returned HTTP $result. Check web and airtube logs before using it."
     fi

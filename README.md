@@ -1,26 +1,28 @@
 # Airtube
 
-A private, mobile-friendly downloader for videos, Reels, audio and photos, with an optional owner-only Telegram bot. Use only for downloads you have permission to make and that the service allows.
+A public, mobile-friendly downloader for videos, Reels, audio and photos with a separate owner-only Telegram bot. Only save content you have permission to download.
+
+Anyone with the address can consume server storage, processing time and bandwidth. Keep download links private. Anyone with an exact file URL can retrieve its contents until expiry. Each browser starts with an empty library. The original library and source logins stay with Telegram.
 
 ## Find media
 
 - **Paste link** recognizes single public media links. Open **Supported sites** to filter the named platforms, including Instagram, YouTube, TikTok, Snapchat Spotlight, Bluesky, Vimeo, Flickr, Loom, Audiomack and ESPNcricinfo. Site support depends on availability and the installed extractor. Share links and content restricted by sign-in, region or audience may fail.
 - **Search** looks up titles on YouTube, YouTube Music, JioSaavn, SoundCloud, Audius, Internet Archive, Wikimedia Commons, Bilibili or Niconico. Tap a result, then choose quality and audio with the format buttons.
 - **Photo** accepts a direct photo link or a page that publishes a preview image. A page preview may be a thumbnail or site logo. Use the direct image address for the source file. One image at a time.
-- **Recent downloads** shows up to 12 prepared files from both Telegram and the website. Use **Save** for a standard download or tap the title to reopen download options, including **Fast download** on supported browsers.
+- **Recent downloads** shows up to 12 prepared files for this browser. Use **Save** for a standard download or tap the title to reopen download options, including **Fast download** on supported browsers.
 - Other public HTTPS sites can work if they link directly to supported media or publish an Open Graph audio or video file. The fallback does not run scripts, load embedded players or bypass source restrictions. It checks addresses before each connection and redirect and sends no account cookies. Supported file types include JPEG, PNG, GIF, WebP, AVIF, MP4, WebM, MOV, MKV, MP3, M4A, AAC, FLAC, Ogg and WAV. The source must send an appropriate content type. Direct files are limited to 40 MiB for images or 12 GiB for audio and video, subject to free disk space.
 
 ## Airtube Music
 
-Open **Music** on the downloader or visit `/music` with the same private login. Search by song, artist or video title. The featured mix and mood buttons run live searches. Tap a track to play it, or use its menu to queue it, find another version, or add it to a playlist. The player supports seeking, shuffle, repeat, volume, media keys on supported devices and original audio downloads. Some browsers need a second tap on Play.
+Open **Music** on the downloader or visit `/music` without signing in. Search by song, artist or video title. The featured mix and mood buttons run live searches. Tap a track to play it, or use its menu to queue it, find another version, or add it to a playlist. The player supports seeking, shuffle, repeat, volume, media keys on supported devices and original audio downloads. Some browsers need a second tap on Play.
 
 - **Top sources** (All in Telegram) mixes YouTube, JioSaavn and SoundCloud. You can also select any of the nine sources individually. Mixed searches run in parallel and can return partial results. Complete lists stay cached for three minutes. Partial lists retry after 12 seconds. Artwork is loaded from the source.
 - **JioSaavn** uses [AirSongs](https://airsongsapi.vercel.app/) for both the website and Telegram. It uses the audio URLs supplied by the search response for eligible tracks, with a ten-minute metadata cache. It stores the public song page for later playback, checks the identity on refresh and also recognizes older Airtube IDs. No bitrates are manufactured from preview links.
 - AirSongs may flag tracks as disabled, DRM or Pro-only. For these, **Find match** (↗ in Telegram) sends the title and artist to YouTube Music and YouTube. Airtube accepts only a close match by title, artist, version and length. The match is labelled with the service that supplied the recording. Matches can differ from the original or be unavailable. You can also open the JioSaavn page from track options.
 - **Audius** includes artist-enabled downloads with public access. **Internet Archive** searches Creative Commons and public-domain audio items by title or creator. It prefers FLAC and WAV over compressed copies of the same track. **Wikimedia Commons** searches original audio files by title. Use the source page to check licensing and attribution. These three catalogues limit each file to 220 MB.
 - The web player shows the codec and bitrate or sample rate detected by FFprobe when available. Use the download icon for the prepared file. Telegram reports the quality of its playback copy. It can require AAC conversion. The **Original FLAC** or **Original WAV** link preserves the original file. In Choose quality mode, the corresponding document button sends it through Telegram when size permits.
-- The authenticated API serves `/music/search`, `/music/play`, `/music/library` and `/music/settings`. First playback waits for the shared worker to prepare audio. Ready web tracks reuse their cached job, with HTTP range requests for seeking. Stopping a wait in the browser leaves server preparation running. A failed track during automatic advance can skip ahead twice.
-- Likes and playlists are shared with the paired bot. They persist as metadata in the existing Docker volume alongside bot preferences. The library allows 50 named playlists and 2,000 total entries including likes. Queue and history are local to this browser. The bot thumbnail switch controls Airtube previews and uploaded thumbnails. Telegram may show its own artwork. Only use sources and files you are authorized to access and save.
+- The API serves `/music/search`, `/music/play`, `/music/library` and `/music/settings`. First playback waits for the shared worker to prepare audio. Ready web tracks reuse their cached job, with HTTP range requests for seeking. Stopping a wait in the browser leaves server preparation running. A failed track during automatic advance can skip ahead twice.
+- Likes and playlists belong to each browser. They persist as metadata in the existing Docker volume alongside bot preferences. The library allows 50 named playlists and 2,000 total entries including likes. Queue and history are local to this browser. The bot thumbnail switch controls Airtube previews and uploaded thumbnails. Telegram may show its own artwork. Only use sources and files you are authorized to access and save.
 
 ## Private Telegram bot
 
@@ -38,7 +40,7 @@ sudo docker compose --profile telegram up -d --build &&
 sudo docker compose --profile telegram ps
 ```
 
-4. Send `/start` or a public link. The website will show a **Telegram** shortcut when it detects the bot. You can close the SSH session. The website and bot share one worker, the saved YouTube session and the prepared files.
+4. Send `/start` or a public link. The bot keeps the original owner library and saved sessions. Visitors cannot view the paired bot or change its settings.
 
 ### Updating an already paired bot
 
@@ -89,13 +91,13 @@ For playback, an already compatible MP4 with its playback index at the beginning
 
 To reduce repeated work, the bot reuses format scans for up to 10 minutes. The website reuses extractor metadata for up to 10 minutes, refreshes it on a download error and enables four simultaneous fragment downloads when the source supports them. After an upload, the bot remembers up to 24 Telegram file IDs for six hours in memory. Repeating the same track selection can resend that file without downloading, converting or uploading it again. Bot restarts clear that memory. These changes do not control the source server's speed or Oracle's connection to Telegram.
 
-If a playback copy cannot be made, the bot falls back to the original document when it fits. Oversized originals requested with `/best` or `/file`, files that cannot fit and failed uploads get an authenticated website download link. Sign in as usual. It contains no password. Open a new file within an hour. Restarting the website clears prepared files.
+If a playback copy cannot be made, the bot falls back to the original document when it fits. Oversized originals requested with `/best` or `/file`, files that cannot fit and failed uploads get a temporary download link. Keep it private. Open a new file within an hour. Restarting the website clears prepared files.
 
 Setup writes the token, numeric owner ID and HTTPS origin to `.telegram.env` with owner-only permissions. Do not share it or publish the output of `docker compose config`. To change the owner or rotate the token, stop the bot with `sudo docker compose --profile telegram stop telegram`, revoke the old token through BotFather if needed, then repeat setup. For routine updates use `git pull --ff-only && sudo docker compose --profile telegram up -d --build` without pairing again. For a website-only installation leave off `--profile telegram`. If using the optional containerized Caddy, also pass `-f compose.yaml -f compose.public.yaml` as in the deployment guide.
 
 ## Public website
 
-For access from any browser without Termux, use the [public HTTPS deployment guide](deploy/README.md). It includes automatic HTTPS, authenticated direct file serving, and Oracle network rules.
+For access from any browser without Termux, use the [public HTTPS deployment guide](deploy/README.md). It includes automatic HTTPS, direct file serving, and Oracle network rules.
 
 ## Deploy on Oracle
 
@@ -105,18 +107,18 @@ Requires Git, OpenSSL and Docker Engine with Compose v2.24 or newer. Run on the 
 git clone https://github.com/akggautamasar/Airtube.git
 cd Airtube
 umask 077
-test -f .env || printf 'AIRTUBE_PASSWORD=%s\n' "$(openssl rand -hex 24)" > .env
+
 docker compose up -d --build
 docker compose ps
 ```
 
-Keep that password private. Leave port 18120 closed in Oracle's firewall. On your phone in Termux or on your computer, use your usual SSH key and replace YOUR_VM_IP.
+Leave port 18120 closed in Oracle's firewall. On your phone in Termux or on your computer, use your usual SSH key and replace YOUR_VM_IP.
 
 ```bash
 ssh -N -L 18120:127.0.0.1:18120 ubuntu@YOUR_VM_IP
 ```
 
-Keep SSH running. Open http://127.0.0.1:18120 and sign in as **air** with the value after the equals sign. HTTP Basic authentication relies on this encrypted tunnel. Do not expose the HTTP port publicly.
+Keep SSH running for this local tunnel. Open http://127.0.0.1:18120 directly. For public use, deploy HTTPS.
 
 ## Download
 
@@ -146,13 +148,13 @@ Cookie files give access to your signed-in session. Never post them in chats or 
 Run `python -m unittest discover -v` for media, private bot, pairing, link matching, session and delivery tests. Telegram and source responses are simulated. Set `CADDY_BIN` to include the optional gateway test. These do not verify YouTube acceptance of real cookies on Oracle.
 
 
-## Saved login and automatic cookies
+## Browser storage and bot sessions
 
-The username is `air`. Set `AIRTUBE_PASSWORD` in the private `.env` file to your chosen password of at least eight characters, then recreate the application with `sudo docker compose up -d --build`. Keep the password out of Git. Recreating the app clears prepared download jobs, so finish active downloads first. For the optional containerized public gateway, include both Compose files as described in the deployment guide. A host-installed Caddy needs no configuration change when the password changes.
+The website opens without credentials. A signed HttpOnly browser cookie separates playlists, preferences, recent jobs and saved source sessions. Clearing browser data loses access to those server files. Remove saved sessions first. The old AIRTUBE_PASSWORD is ignored. The paired Telegram bot uses a separate automatically generated key stored in the service volume. Keep that volume across rebuilds.
 
 Saved YouTube cookies are loaded automatically for format lookup and downloads. They live in the persistent `airtube_cache` volume, outside Git and outside the image, and survive application rebuilds and server restarts. Uploading once is sufficient until YouTube expires or revokes the session. The website upload and remove controls remain available.
 
-To import a cookie file already on Oracle without using the website, run from the repository directory
+To import YouTube cookies for the paired bot, run from the repository directory
 
 ```bash
 sudo python3 deploy/import_cookies.py /path/to/cookies.txt
@@ -168,9 +170,9 @@ Airtube checks the item ID and prefers the highest accessible resolution. It ski
 
 ### Optional Instagram session
 
-Instagram can require sign-in even for public Stories. Only configure this on a trusted single-user server. Anyone with your Airtube login or access to the paired bot can request Stories visible to that account. Change any exposed Airtube password first. Never send a session file through Telegram, chat or GitHub.
+Instagram may require sign-in. Only upload your own session to a trusted server. Never share cookie files in chat or GitHub.
 
-Open Airtube settings → Instagram session to save, check or remove your own Instagram-only Netscape cookies file. A saved cookie does not guarantee that Instagram will accept the server. The SSH alternative follows. From the device, replace USER@SERVER with your SSH destination and add your SSH key option if needed.
+Open Airtube settings → Instagram session to save, check or remove your own Instagram-only Netscape cookies file. A saved cookie does not guarantee that Instagram will accept the server. Use SSH below to configure the separate Telegram session. From the device, replace USER@SERVER with your SSH destination and add your SSH key option if needed.
 
 ```sh
 ssh USER@SERVER 'cd /opt/airtube && sudo docker compose exec -T airtube python -c "import app,sys; app.save_cookies(sys.stdin.buffer.read(), instagram=True)"' < "$HOME/instagram-cookies.txt"

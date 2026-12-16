@@ -1,6 +1,9 @@
 import asyncio
 import copy
 import html
+import hashlib
+import hmac
+from contextvars import ContextVar
 import http.client
 import json
 import os
@@ -17,7 +20,6 @@ from urllib.parse import parse_qs, quote, urljoin, urlsplit
 
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, Response
-from fastapi.security import HTTPBasic
 from pydantic import BaseModel, Field
 from starlette.background import BackgroundTask
 from yt_dlp import YoutubeDL
@@ -30,9 +32,9 @@ import music
 import stories
 from bot_choices import choose as choose_track
 
-password = os.environ["AIRTUBE_PASSWORD"].encode()
-if len(password) < 8:
-    raise RuntimeError("Set a password of at least 8 characters")
+# The service key is generated for the paired Telegram container only.
+bot_key = secrets.token_hex(32)
+visitor = ContextVar("visitor", default="bot")
 root = Path(os.environ.get("CACHE_DIR", "/tmp/airtube-cache"))
 jobs, scans = {}, {}
 worker = asyncio.Lock()
@@ -59,7 +61,7 @@ class CookieFileError(ValueError):
 def youtube_client(config, use_session=True):
     # yt-dlp writes its cookie jar on exit. Keep the supplied session unchanged.
     with tempfile.TemporaryDirectory(prefix="airtube-session-") as folder:
-        source = root / "youtube-cookies.txt"
+        source = workspace() / "youtube-cookies.txt"
         settings = dict(config)
         if use_session and source.is_file():
             target = Path(folder) / "cookies.txt"
@@ -77,7 +79,7 @@ def download_error(exc):
         or "confirm you’re" in message
         or "confirm you're" in message
     ):
-        if (root / "youtube-cookies.txt").is_file():
+        if (workspace() / "youtube-cookies.txt").is_file():
             return (
                 "YouTube still requires verification. Your saved cookies may have expired, "
                 "or YouTube may be rejecting this server connection. Refresh your exported "
@@ -146,7 +148,7 @@ def save_cookies(raw, *, instagram=False):
         raise CookieFileError(
             f"Choose a Netscape cookies.txt export containing {label} cookies."
         ) from None
-    fd, temporary = tempfile.mkstemp(prefix="cookies-", dir=root)
+    fd, temporary = tempfile.mkstemp(prefix="cookies-", dir=workspace(write=True))
     os.close(fd)
     try:
         output = YoutubeDLCookieJar(temporary)
@@ -163,19 +165,68 @@ def save_cookies(raw, *, instagram=False):
                 )
         os.replace(
             temporary,
-            root / ("instagram-cookies.txt" if instagram else "youtube-cookies.txt"),
+            workspace()
+            / ("instagram-cookies.txt" if instagram else "youtube-cookies.txt"),
         )
     finally:
         Path(temporary).unlink(missing_ok=True)
 
 
-def authenticate(credentials=Depends(HTTPBasic())):
-    if credentials.username != "air" or not secrets.compare_digest(
-        credentials.password.encode(), password
-    ):
-        raise HTTPException(
-            401, "Incorrect login", headers={"WWW-Authenticate": "Basic"}
+def workspace(write=False):
+    if visitor.get() == "bot":
+        return root
+    folder = root / "browsers" / visitor.get()
+    if write:
+        folder.mkdir(parents=True, exist_ok=True, mode=0o700)
+    return folder
+
+
+def own(record):
+    return record.get("owner", "bot") == visitor.get()
+
+
+def sign(value):
+    return hmac.new(bot_key.encode(), value.encode(), hashlib.sha256).hexdigest()
+
+
+async def select_workspace(request: Request, response: Response):
+    supplied = request.headers.get("x-airtube-service")
+    if supplied is not None:
+        if not secrets.compare_digest(supplied.encode(), bot_key.encode()):
+            raise HTTPException(403, "Invalid service key")
+        who = "bot"
+    else:
+        if request.method not in ("GET", "HEAD") and request.headers.get(
+            "sec-fetch-site"
+        ) in ("cross-site", "same-site"):
+            raise HTTPException(403, "Use the Airtube website.")
+        secure = (
+            request.url.scheme == "https"
+            or request.headers.get("x-forwarded-proto") == "https"
         )
+        cookie = "__Host-airtube" if secure else "airtube-browser"
+        who, _, signature = request.cookies.get(cookie, "").partition(".")
+        if not re.fullmatch("[a-f0-9]{32}", who) or not secrets.compare_digest(
+            sign(who).encode(), signature.encode()
+        ):
+            who = secrets.token_hex(16)
+            request.state.new_cookie = (cookie, who + "." + sign(who), secure)
+            set_browser_cookie(request, response)
+    token = visitor.set(who)
+    try:
+        yield
+    finally:
+        visitor.reset(token)
+
+
+def set_browser_cookie(request, response):
+    if info := getattr(request.state, "new_cookie", None):
+        name, value, secure = info
+        response.set_cookie(
+            name, value, max_age=31536000, httponly=True, secure=secure, samesite="lax"
+        )
+    response.headers["Cache-Control"] = "private, no-store"
+    return response
 
 
 async def cleanup():
@@ -193,6 +244,18 @@ async def cleanup():
 
 @asynccontextmanager
 async def lifespan(app):
+    global bot_key
+    if directory := os.getenv("AIRTUBE_SERVICE_DIR"):
+        key_path = Path(directory) / "service.key"
+        if not key_path.exists():
+            with tempfile.NamedTemporaryFile(
+                dir=directory, mode="w", delete=False
+            ) as tmp:
+                tmp.write(secrets.token_hex(32))
+            os.replace(tmp.name, key_path)
+        bot_key = key_path.read_text().strip()
+        if not re.fullmatch("[a-f0-9]{64}", bot_key):
+            raise RuntimeError("Invalid Airtube service key")
     root.mkdir(parents=True, exist_ok=True, mode=0o700)
     for folder in root.glob("airtube-job-*"):
         shutil.rmtree(folder, ignore_errors=True)
@@ -205,7 +268,7 @@ async def lifespan(app):
 
 app = FastAPI(
     lifespan=lifespan,
-    dependencies=[Depends(authenticate)],
+    dependencies=[Depends(select_workspace)],
     docs_url=None,
     redoc_url=None,
     openapi_url=None,
@@ -213,13 +276,17 @@ app = FastAPI(
 
 
 @app.get("/")
-async def home():
-    return FileResponse(Path(__file__).with_name("index.html"))
+async def home(request: Request):
+    return set_browser_cookie(
+        request, FileResponse(Path(__file__).with_name("index.html"))
+    )
 
 
 @app.get("/music")
-async def music_home():
-    return FileResponse(Path(__file__).with_name("music.html"))
+async def music_home(request: Request):
+    return set_browser_cookie(
+        request, FileResponse(Path(__file__).with_name("music.html"))
+    )
 
 
 music_search = music.Search()
@@ -234,20 +301,22 @@ async def search_music(q: str, source: str = "All"):
 
 @app.get("/music/settings")
 async def preferences():
-    return music.read(root / "music-settings.json", music.Preferences().model_dump())
+    return music.read(
+        workspace() / "music-settings.json", music.Preferences().model_dump()
+    )
 
 
 @app.put("/music/settings")
 async def update_preferences(settings: music.Preferences):
     if settings.source not in music.SOURCES:
         raise HTTPException(422, "Unknown source.")
-    music.write(root / "music-settings.json", settings.model_dump())
+    music.write(workspace(write=True) / "music-settings.json", settings.model_dump())
     return settings
 
 
 @app.get("/music/library")
 async def library():
-    return music.library(root)
+    return music.library(workspace())
 
 
 def track_url(url):
@@ -263,7 +332,7 @@ async def update_library(edit: music.Edit):
         if not (edit.track.thumbnail or "").startswith("https://"):
             edit.track.thumbnail = None
     try:
-        return music.library(root, edit)
+        return music.library(workspace(write=True), edit)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from None
 
@@ -271,9 +340,9 @@ async def update_library(edit: music.Edit):
 @app.get("/session")
 async def session_status(instagram: bool = False):
     if instagram:
-        state = stories.session_state(root / "instagram-cookies.txt")
+        state = stories.session_state(workspace() / "instagram-cookies.txt")
         return {"configured": state == "saved", "state": state}
-    return {"configured": (root / "youtube-cookies.txt").is_file()}
+    return {"configured": (workspace() / "youtube-cookies.txt").is_file()}
 
 
 class BotName(BaseModel):
@@ -282,12 +351,16 @@ class BotName(BaseModel):
 
 @app.post("/telegram")
 async def heartbeat(bot: BotName):
+    if visitor.get() != "bot":
+        raise HTTPException(403, "Bot only")
     app.state.bot = (bot.name, time.monotonic())
     return {"ok": True}
 
 
 @app.get("/telegram")
 async def bot_status():
+    if visitor.get() != "bot":
+        return {"name": None}
     name, seen = getattr(app.state, "bot", (None, 0))
     return {"name": name if time.monotonic() - seen < 150 else None}
 
@@ -315,9 +388,9 @@ async def upload_session(request: Request, instagram: bool = False):
 async def delete_session(instagram: bool = False):
     if worker.locked():
         raise HTTPException(409, "Wait for the current request to finish.")
-    (root / ("instagram-cookies.txt" if instagram else "youtube-cookies.txt")).unlink(
-        missing_ok=True
-    )
+    (
+        workspace() / ("instagram-cookies.txt" if instagram else "youtube-cookies.txt")
+    ).unlink(missing_ok=True)
     return {"configured": False}
 
 
@@ -505,7 +578,9 @@ def search_media(site, query, limit=8):
         if site == "YouTube Music"
         else f"{SEARCH[site]}{limit}:{query}"
     )
-    with youtube_client(config, youtube) as client:
+    with youtube_client(
+        config, False
+    ) as client:  # Shared search results must be public.
         info = client.extract_info(address, download=False)
         results = []
         for entry in (info or {}).get("entries") or []:
@@ -567,7 +642,7 @@ def resolve_link(link):
             connection.request(
                 "GET",
                 parts.path + ("?" + parts.query if parts.query else ""),
-                headers=stories.share_headers(root / "instagram-cookies.txt"),
+                headers=stories.share_headers(workspace() / "instagram-cookies.txt"),
             )
             response = connection.getresponse()
             target = response.getheader("Location")
@@ -635,7 +710,7 @@ async def inspect(link: Link):
                 hint = next(
                     (
                         track["title"]
-                        for songs in music.library(root).values()
+                        for songs in music.library(workspace()).values()
                         for track in songs
                         if track["url"] == url
                     ),
@@ -675,7 +750,10 @@ async def inspect(link: Link):
                 url = await asyncio.to_thread(resolve_link, url)
             if host in stories.HOSTS and stories.canonical(urlsplit(url)):
                 info = await asyncio.to_thread(
-                    stories.inspect, url, root / "instagram-cookies.txt", link.photo
+                    stories.inspect,
+                    url,
+                    workspace() / "instagram-cookies.txt",
+                    link.photo,
                 )
                 url = info["url"]
                 direct = True
@@ -712,6 +790,7 @@ async def inspect(link: Link):
         token = secrets.token_hex(16)
         title = info.get("title") or info["id"]
         scans[token] = dict(
+            owner=visitor.get(),
             url=url,
             title=title,
             rows={r["id"]: r for r in rows},
@@ -911,7 +990,7 @@ async def run(job, url, selector, expected):
 @app.post("/jobs")
 async def start(choice: Choice):
     scan = scans.get(choice.scan)
-    if not scan:
+    if not scan or not own(scan):
         raise HTTPException(410, "Refresh formats to continue.")
     first = scan["rows"].get(choice.primary)
     second = scan["rows"].get(choice.audio)
@@ -944,6 +1023,7 @@ async def start(choice: Choice):
         expected = {"video"}  # A direct video file can be silent.
     key = secrets.token_hex(16)
     job = jobs[key] = dict(
+        owner=visitor.get(),
         state="Starting",
         title=scan["title"],
         mime=scan.get("mime"),
@@ -967,7 +1047,8 @@ async def play_music(link: Link):
     url = track_url(link.url)
     for key, job in reversed(jobs.items()):
         if (
-            job.get("music_url") == url
+            own(job)
+            and job.get("music_url") == url
             and job["state"] != "Failed"
             and job.get("expires", float("inf")) > time.monotonic()
         ):
@@ -983,7 +1064,7 @@ async def play_music(link: Link):
 
 
 def lookup(key):
-    if key not in jobs:
+    if key not in jobs or not own(jobs[key]):
         raise HTTPException(404, "Job expired or server restarted.")
     return jobs[key]
 
@@ -1021,7 +1102,7 @@ async def recent():
             expires_in=int(job["expires"] - now),
         )
         for key, job in reversed(jobs.items())
-        if job["state"] == "Ready" and job.get("expires", 0) > now
+        if own(job) and job["state"] == "Ready" and job.get("expires", 0) > now
     ][:12]
 
 
@@ -1034,7 +1115,10 @@ async def cancel(key: str):
 
 @app.api_route("/jobs/{key}/file", methods=["GET", "HEAD"])
 async def file(key: str, request: Request):
-    job = lookup(key)
+    # A random download URL can be opened from Telegram or another device.
+    job = jobs.get(key)
+    if not job:
+        raise HTTPException(404, "File expired or unavailable.")
     if job["state"] != "Ready":
         raise HTTPException(409, "File unavailable")
     # Permit a later Range retry for a large file. A server restart still clears jobs.

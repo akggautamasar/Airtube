@@ -71,9 +71,9 @@ def main():
         status = opener.open("http://127.0.0.1:18120/", timeout=10).status
     except urllib.error.HTTPError as error:
         status = error.code
-    if status != 401:
+    if status != 200:
         raise RuntimeError(
-            f"Airtube should request login with HTTP 401 but returned {status}. No Caddy changes made."
+            f"Airtube should return HTTP 200 but returned {status}. No Caddy changes made."
         )
     pids = subprocess.check_output(["pgrep", "-x", "caddy"], text=True).split()
     if len(pids) != 1:
@@ -190,7 +190,7 @@ def main():
                 "Reload failed. Original file restored. " + detail
             ) from None
         print(f"Airtube added to existing Caddy. Backup saved at {backup}")
-        print(f"Open https://{hostname} and sign in as air with the existing password.")
+        print(f"Open https://{hostname} without signing in.")
         print(
             "Allow time for certificate issuance. Oracle ingress must allow TCP 80 and 443."
         )

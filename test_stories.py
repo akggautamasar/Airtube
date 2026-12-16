@@ -123,8 +123,8 @@ class Stories(unittest.TestCase):
         headers = {"Content-Type": "text/plain"}
         raw = "# Netscape HTTP Cookie File\n.instagram.com\tTRUE\t/\tTRUE\t0\tsessionid\tfake-login\n"
         with TestClient(app.app) as client:
-            self.assertEqual(client.get(url).status_code, 401)
-            client.auth = ("air", app.password.decode())
+            self.assertEqual(client.get(url).json()["state"],"missing")
+            client.headers["X-Airtube-Service"] = app.bot_key
             self.assertEqual(client.get(url).json()["state"], "missing")
             self.assertEqual(
                 client.put(url, content=raw, headers=headers).status_code, 200

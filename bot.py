@@ -922,6 +922,21 @@ class Bot(MusicBot):
                     time.sleep(5)
 
 
+def service_key():
+    path = Path(os.environ["AIRTUBE_SERVICE_DIR"]) / "service.key"
+    # Compose starts containers in order but the API may still be initializing.
+    for _ in range(60):
+        try:
+            key = path.read_text().strip()
+        except FileNotFoundError:
+            time.sleep(0.5)
+            continue
+        if re.fullmatch("[a-f0-9]{64}", key):
+            return key
+        break
+    raise SystemExit("Check the Airtube API and shared service volume.")
+
+
 def main():
     owner = int(os.environ["TELEGRAM_OWNER_ID"])
     token = os.environ["TELEGRAM_BOT_TOKEN"]
@@ -940,7 +955,7 @@ def main():
         ) as tg,
         httpx.Client(
             base_url="http://airtube:8080",
-            auth=("air", os.environ["AIRTUBE_PASSWORD"]),
+            headers={"X-Airtube-Service": service_key()},
             timeout=180,
             trust_env=False,
         ) as api,

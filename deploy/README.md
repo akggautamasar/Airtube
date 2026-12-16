@@ -1,6 +1,6 @@
 # Public HTTPS deployment
 
-This optional deployment gives Airtube a browser-accessible address without an SSH tunnel. Caddy obtains and renews the HTTPS certificate. The Python application authenticates each request and authorizes the requested job. Caddy then reads the completed file from a read-only shared volume and sends it directly, including HTTP Range and HEAD support. There is no public directory listing or direct path to cookies or media files.
+This optional deployment gives Airtube a browser-accessible address without an SSH tunnel. Caddy obtains and renews the HTTPS certificate. Airtube separates browser histories and serves ready files via temporary unguessable URLs. Anyone with the exact URL can retrieve the file. Caddy then reads the completed file from a read-only shared volume and sends it directly, including HTTP Range and HEAD support. There is no public directory listing or direct path to cookies or media files.
 
 Use `airtube.duckdns.org` with its A record pointing to `161.118.182.6`. A different domain works too. Remove an incorrect AAAA record if the VM has no working public IPv6. Keep DuckDNS updated if the VM public IP changes.
 
@@ -12,7 +12,7 @@ The host firewall must also permit the published Docker ports. Docker and host f
 
 ## Deploy
 
-The rebuild restarts Airtube and clears previous jobs and downloaded media. Saved YouTube cookies and the existing Airtube password remain in place. Finish current downloads before updating, or prepare them again afterwards.
+The rebuild restarts Airtube and clears previous jobs and downloaded media. Previously saved source sessions remain in the bot workspace. Finish current downloads before updating, or prepare them again afterwards.
 
 On the Oracle VM, run
 
@@ -29,7 +29,7 @@ curl -s -o /dev/null -w '%{http_code}\n' https://airtube.duckdns.org/
 sudo docker compose -f compose.yaml -f compose.public.yaml logs --tail 40 web
 ```
 
-An unauthenticated HTTP status of `401` confirms the application is reachable over verified HTTPS. Sign in as `air` with the password already in `.env`. Termux and SSH can be closed after deployment. The site is internet reachable but remains password protected. Cookies still belong to this single-user installation.
+HTTP status `200` confirms the public site is reachable over HTTPS. No website credentials are required. Anyone with the address can use server resources.
 
 For subsequent updates, always include both Compose files or rerun the script. Do not use only `docker compose up` to update a public installation, as that omits the public environment setting.
 

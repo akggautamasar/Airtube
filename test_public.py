@@ -10,7 +10,6 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-os.environ.setdefault("AIRTUBE_PASSWORD", "testing-only-password")
 import httpx
 import uvicorn
 import app
@@ -94,10 +93,10 @@ class PublicDownloads(unittest.TestCase):
                         else:
                             log.seek(0)
                             self.fail(log.read())
-                        self.assertEqual(response.status_code, 401)
+                        self.assertEqual(response.status_code, 200)
                         path = "/jobs/testpublic/file"
-                        self.assertEqual(client.get(path).status_code, 401)
-                        client.auth = ("air", os.environ["AIRTUBE_PASSWORD"])
+                        self.assertEqual(client.get(path).status_code, 200)
+                        client.headers["X-Airtube-Service"] = app.bot_key
                         self.assertEqual(client.get("/").status_code, 200)
                         response = client.get(path)
                         self.assertEqual(response.status_code, 200)

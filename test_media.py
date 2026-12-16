@@ -1,5 +1,4 @@
 import io
-import os
 import socket
 import subprocess
 import tempfile
@@ -12,7 +11,6 @@ from unittest.mock import patch
 from fastapi.testclient import TestClient
 from yt_dlp.extractor import gen_extractor_classes
 
-os.environ.setdefault("AIRTUBE_PASSWORD", "testing-only-password")
 import app
 import media
 
@@ -143,7 +141,7 @@ class TestMedia(unittest.TestCase):
             patch("media.PublicConnection") as conn,
             TestClient(app.app) as c,
         ):
-            c.auth = ("air", os.environ["AIRTUBE_PASSWORD"])
+            c.headers["X-Airtube-Service"] = app.bot_key
             photo = b"\xff\xd8\xff" + b"photo" * 80
             page = b'<meta content="/photo.jpg" property="og:image"><meta property="og:title" content="Travel">'
             source = Path(tmp) / "input.mp4"
@@ -228,5 +226,5 @@ class TestMedia(unittest.TestCase):
                     self.assertEqual(streams.strip(), b"audio")
             self.assertEqual(len(c.get("/recent").json()), 2)
             self.assertNotIn("directory", c.get("/recent").text)
-            c.auth = None
-            self.assertEqual(c.get("/recent").status_code, 401)
+            c.headers.pop("X-Airtube-Service")
+            self.assertEqual(c.get("/recent").json(), [])
